@@ -1,0 +1,320 @@
+//! A robot: its chassis (frame, bumpers, wheels) driven by its swerve modules, and its mechanisms.
+//!
+//! A mechanism is a chain of links on joints: an elevator's stages and carriage slide, an arm or a
+//! wrist or an intake turns. Each joint follows its motor: toward its target no faster than the
+//! motor's top speed allows and with no more than its acceleration (a trapezoidal profile, as the
+//! teams' motion-magic loops run). The links are kinematic bodies that carry their colliders where
+//! the joints put them, every step, so the pieces meet them exactly as they move. Rollers are
+//! colliders on the links whose surfaces move (rollers.rs), compliant (their tread gives: a squeezed
+//! piece is pressed by a spring, not shoved out), and what the robot's code knows of the pieces is
+//! what its sensors see: zones on its links that report which pieces are in them.
+
+use rapier3d::prelude::*;
+use rapier3d::math::{Pose, Rotation, Vector};
+
+use crate::drive::{DriveCfg, Drivetrain, SwerveDrive};
+
+use crate::field::{group, Alliance, IN};
+use crate::pieces::Kind;
+use crate::rollers::{Roller, Rollers};
+
+/// bumper thickness (frame to outside) and height off the carpet
+pub const BUMPER_T: f32 = 3.25 * IN;
+pub const BUMPER_Y0: f32 = 0.5 * IN;
+pub const BUMPER_Y1: f32 = 5.5 * IN;
+
+/// What drives a joint
+#[derive(Debug, Clone, Copy)]
+pub enum JointKind { Slide(Vector), Turn(Vector) }
+
+/// Where a link hangs: the chassis or another link
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Parent { Chassis, Link(usize) }
+
+/// A joint: what it does, what it hangs on and where (its frame in its parent's, at q = 0), its
+/// range, and its motor's top speed and acceleration (m or rad, per s)
+#[derive(Debug, Clone)]
+pub struct Joint {
+    pub name: &'static str,
+    pub kind: JointKind,
+    pub parent: Parent,
+    pub origin: Pose,
+    pub lo: f32,
+    pub hi: f32,
+    pub vmax: f32,
+    pub amax: f32,
+    /// where it is, how fast it's going, where it's told to go
+    pub q: f32,
+    pub v: f32,
+    pub target: f32,
+}
+
+impl Joint {
+    pub fn new(name: &'static str, kind: JointKind, parent: Parent, origin: Pose, lo: f32, hi: f32, vmax: f32, amax: f32, q0: f32) -> Self {
+        Joint { name, kind, parent, origin, lo, hi, vmax, amax, q: q0, v: 0.0, target: q0 }
+    }
+    /// one step of its motion profile toward its target
+    fn step(&mut self, dt: f32) {
+        let goal = self.target.clamp(self.lo, self.hi);
+        let err = goal - self.q;
+        // (the speed that still stops at the goal, capped; reached with at most amax)
+        let stop = (2.0 * self.amax * err.abs()).sqrt() * err.signum();
+        let want = stop.clamp(-self.vmax, self.vmax);
+        self.v += (want - self.v).clamp(-self.amax * dt, self.amax * dt);
+        let dq = self.v * dt;
+        if dq.abs() >= err.abs() && (want - self.v).abs() < self.amax * dt * 2.0 { self.q = goal; self.v = 0.0; } else { self.q += dq; }
+        self.q = self.q.clamp(self.lo, self.hi);
+    }
+    /// its motion's transform at q
+    pub fn motion(&self, q: f32) -> Pose {
+        match self.kind {
+            JointKind::Slide(a) => Pose::from_parts(a * q, Rotation::IDENTITY),
+            JointKind::Turn(a) => Pose::from_parts(Vector::ZERO, Rotation::from_axis_angle(a, q)),
+        }
+    }
+}
+
+/// A link: its kinematic body and the joint that moves it
+#[derive(Debug, Clone)]
+pub struct Link { pub body: RigidBodyHandle, pub joint: usize }
+
+/// A roller on the robot: its collider, and which group it's in (the code spins a group together)
+#[derive(Debug, Clone)]
+pub struct RollerPart { pub collider: ColliderHandle, pub group: &'static str }
+
+/// A sensor: a box (half-extents) on a link (or the chassis), its middle in that link's frame
+#[derive(Debug, Clone, Copy)]
+pub struct Zone { pub on: Parent, pub center: Vector, pub half: Vector }
+
+/// What the driver (or an auto) asks for this step
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Command {
+    /// field-frame velocity (world x, z) and turn (rad/s)
+    pub vx: f32,
+    pub vz: f32,
+    pub omega: f32,
+    /// LT, RT held
+    pub intake: bool,
+    pub score: bool,
+    /// the level pressed (1-4) this step, if any
+    pub level: Option<u8>,
+    /// ALGAE mode (else CORAL)
+    pub algae_mode: bool,
+    /// climb pressed this step
+    pub climb: bool,
+}
+
+/// What a robot's code sees each step and can do
+pub struct Io<'a> {
+    pub cmd: Command,
+    pub dt: f32,
+    pub joints: &'a mut Vec<Joint>,
+    /// each roller group's surface speed (m/s), set by the code
+    pub speeds: &'a mut Vec<(&'static str, f32)>,
+    /// each zone's pieces now: (kind, piece index)
+    pub seen: &'a [Vec<(Kind, usize)>],
+    pub enabled: bool,
+    /// whether it's at one of its alliance's CORAL STATIONS (backed up to it)
+    pub near_station: bool,
+}
+impl Io<'_> {
+    pub fn joint(&mut self, name: &str) -> &mut Joint { self.joints.iter_mut().find(|j| j.name == name).unwrap_or_else(|| panic!("no joint {name}")) }
+    pub fn q(&self, name: &str) -> f32 { self.joints.iter().find(|j| j.name == name).map(|j| j.q).unwrap_or(0.0) }
+    pub fn go(&mut self, name: &str, target: f32) { self.joint(name).target = target; }
+    pub fn there(&self, name: &str) -> bool { self.joints.iter().find(|j| j.name == name).is_some_and(|j| (j.q - j.target.clamp(j.lo, j.hi)).abs() < 0.01) }
+    pub fn spin(&mut self, group: &'static str, speed: f32) {
+        if let Some(s) = self.speeds.iter_mut().find(|(g, _)| *g == group) { s.1 = speed; } else { self.speeds.push((group, speed)); }
+    }
+    pub fn has(&self, zone: usize, kind: Kind) -> bool { self.seen.get(zone).is_some_and(|v| v.iter().any(|(k, _)| *k == kind)) }
+}
+
+/// A team's robot code: it reads the driver's command and its sensors, and sets its joints' targets
+/// and its rollers' speeds. (It never moves a piece: only the mechanisms do.)
+pub trait Brain: Send + Sync {
+    fn update(&mut self, io: &mut Io);
+    /// what it holds, for the HUD (as its sensors see it)
+    fn holding(&self) -> (bool, bool) { (false, false) }
+    /// the level it's set to (1-4), for the HUD
+    fn level(&self) -> u8 { 4 }
+    /// whether it wants a CORAL from the human player now
+    fn wants_coral(&self) -> bool { false }
+}
+
+/// How a robot is built: its frame, its drive, and its mechanisms (made by a team module)
+pub struct Build {
+    pub team: &'static str,
+    pub name: &'static str,
+    /// frame (without bumpers): length (x, forward), width (z), mass with bumpers and battery
+    pub frame: [f32; 2],
+    pub mass: f32,
+    pub drive: DriveCfg,
+    pub max_speed: f32,
+    pub max_omega: f32,
+    pub joints: Vec<Joint>,
+    /// each link's colliders (in its frame): a roller (its group and what it is), or a plain part
+    pub parts: Vec<(Parent, ColliderBuilder, Option<(&'static str, Roller)>)>,
+    pub zones: Vec<Zone>,
+    pub brain: Box<dyn Brain>,
+}
+
+pub struct Robot {
+    pub team: &'static str,
+    pub name: &'static str,
+    pub alliance: Alliance,
+    pub body: RigidBodyHandle,
+    pub half_l: f32,
+    pub half_w: f32,
+    pub swerve: SwerveDrive,
+    pub max_speed: f32,
+    pub max_omega: f32,
+    pub joints: Vec<Joint>,
+    pub links: Vec<Link>,
+    pub rollers: Vec<RollerPart>,
+    pub zones: Vec<Zone>,
+    pub seen: Vec<Vec<(Kind, usize)>>,
+    pub speeds: Vec<(&'static str, f32)>,
+    pub brain: Box<dyn Brain>,
+    pub cmd: Command,
+    pub enabled: bool,
+    pub near_station: bool,
+    /// the colliders of each link (for drawing)
+    pub link_colliders: Vec<Vec<ColliderHandle>>,
+    pub chassis_colliders: Vec<ColliderHandle>,
+    /// the wheels' contact points (robot frame)
+    pub wheels: Vec<[f64; 2]>,
+}
+
+impl Robot {
+    pub fn new(physics: &mut PhysicsWorld, rollers: &Rollers, b: Build, alliance: Alliance, at: Vector, yaw: f32) -> Robot {
+        let (hl, hw) = (b.frame[0] / 2.0, b.frame[1] / 2.0);
+        let pose = Pose::from_parts(at + Vector::Y * 0.004, Rotation::from_rotation_y(yaw));
+        let body = physics.insert_body(RigidBodyBuilder::dynamic().pose(pose).linear_damping(0.0).angular_damping(0.5).can_sleep(false));
+        let chassis_g = InteractionGroups::new(group::CHASSIS, group::FIELD | group::PIECE | group::CHASSIS | group::CAGE, InteractionTestMode::And);
+        let mut chassis_colliders = Vec::new();
+        // the frame: a box from just off the carpet to the frame rails' tops (its mass the robot's,
+        // low, where the battery and drive are)
+        let frame_h = 0.12;
+        chassis_colliders.push(physics.insert_collider(ColliderBuilder::cuboid(hl, frame_h / 2.0, hw).translation(Vector::new(0.0, 0.03 + frame_h / 2.0, 0.0))
+            .mass(b.mass * 0.8).friction(0.3).collision_groups(chassis_g), Some(body)));
+        // the bumpers round it
+        let bt = BUMPER_T;
+        let by = (BUMPER_Y0 + BUMPER_Y1) / 2.0;
+        let bh = (BUMPER_Y1 - BUMPER_Y0) / 2.0;
+        for (c, h) in [
+            (Vector::new(hl + bt / 2.0, by, 0.0), Vector::new(bt / 2.0, bh, hw + bt)),
+            (Vector::new(-hl - bt / 2.0, by, 0.0), Vector::new(bt / 2.0, bh, hw + bt)),
+            (Vector::new(0.0, by, hw + bt / 2.0), Vector::new(hl, bh, bt / 2.0)),
+            (Vector::new(0.0, by, -hw - bt / 2.0), Vector::new(hl, bh, bt / 2.0)),
+        ] {
+            chassis_colliders.push(physics.insert_collider(ColliderBuilder::round_cuboid(h.x - 0.01, h.y - 0.01, h.z - 0.01, 0.01).translation(c).mass(b.mass * 0.05)
+                .friction(0.5).restitution(0.1).collision_groups(chassis_g), Some(body)));
+        }
+        // the wheels: what it stands on (frictionless: the swerve's own model pushes it)
+        let wx = hl - 0.07;
+        let wz = hw - 0.07;
+        let wheels = vec![[wx as f64, -wz as f64], [wx as f64, wz as f64], [-wx as f64, -wz as f64], [-wx as f64, wz as f64]];
+        for w in &wheels {
+            chassis_colliders.push(physics.insert_collider(ColliderBuilder::ball(0.03).translation(Vector::new(w[0] as f32, 0.03, w[1] as f32)).friction(0.0).mass(0.5)
+                .collision_groups(InteractionGroups::new(group::CHASSIS, group::FIELD, InteractionTestMode::And)), Some(body)));
+        }
+        // the mechanisms: kinematic links where their joints put them
+        let mut joints = b.joints;
+        let mut links = Vec::new();
+        let mut poses: Vec<Pose> = Vec::new();
+        for (i, j) in joints.iter_mut().enumerate() {
+            let parent = match j.parent { Parent::Chassis => pose, Parent::Link(k) => poses[k] };
+            let p = parent * j.origin * j.motion(j.q);
+            poses.push(p);
+            let lb = physics.insert_body(RigidBodyBuilder::kinematic_position_based().pose(p));
+            links.push(Link { body: lb, joint: i });
+        }
+        let mech_g = InteractionGroups::new(group::MECH, group::PIECE | group::CAGE | group::REEF, InteractionTestMode::And);
+        let mut rollers_v = Vec::new();
+        let mut link_colliders = vec![Vec::new(); links.len()];
+        for (on, cb, roller) in b.parts {
+            let mut cb = cb.collision_groups(mech_g);
+            // (rollers: grippy treads, their grip what counts against whatever they touch)
+            if roller.is_some() { cb = cb.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS).friction(1.4).friction_combine_rule(CoefficientCombineRule::Max); }
+            let target = match on { Parent::Chassis => body, Parent::Link(k) => links[k].body };
+            // (a roller's axis and center are given in its link's frame: the hook reads them in the
+            // collider's own)
+            let local = cb.position;
+            let roller = roller.map(|(g, mut r)| {
+                let inv = local.inverse();
+                r.axis = (inv.rotation * r.axis).normalize();
+                r.center = inv * r.center;
+                if let Some(d) = r.belt { r.belt = Some((inv.rotation * d).normalize()); }
+                (g, r)
+            });
+            let h = physics.insert_collider(cb.density(if on == Parent::Chassis { 0.0 } else { 1.0 }), Some(target));
+            match on { Parent::Link(k) => link_colliders[k].push(h), Parent::Chassis => chassis_colliders.push(h) }
+            if let Some((g, r)) = roller {
+                rollers.set(h, r);
+                rollers_v.push(RollerPart { collider: h, group: g });
+            }
+        }
+        let dt = Drivetrain::new(&b.drive, b.mass as f64, (hl.hypot(hw)) as f64);
+        let swerve = SwerveDrive::new(dt, wheels.clone());
+        let n = b.zones.len();
+        Robot {
+            team: b.team, name: b.name, alliance, body, half_l: hl, half_w: hw, swerve, max_speed: b.max_speed, max_omega: b.max_omega,
+            joints, links, rollers: rollers_v, zones: b.zones, seen: vec![Vec::new(); n], speeds: Vec::new(), brain: b.brain,
+            cmd: Command::default(), enabled: false, near_station: false, link_colliders, chassis_colliders, wheels,
+        }
+    }
+
+    /// The chassis's pose
+    pub fn pose(&self, physics: &PhysicsWorld) -> Pose { *physics.bodies[self.body].position() }
+
+    /// Each link's pose for the chassis at `chassis` (world)
+    pub fn link_poses(&self, chassis: Pose) -> Vec<Pose> {
+        let mut out: Vec<Pose> = Vec::with_capacity(self.joints.len());
+        for j in &self.joints {
+            let parent = match j.parent { Parent::Chassis => chassis, Parent::Link(k) => out[k] };
+            out.push(parent * j.origin * j.motion(j.q));
+        }
+        out
+    }
+
+    /// Before the world's step: the code runs, the joints move, the links go where they'll be at
+    /// the step's end, the rollers spin, the drive pushes
+    pub fn pre_step(&mut self, physics: &mut PhysicsWorld, rollers: &Rollers, dt: f32) {
+        // the code
+        {
+            let mut io = Io { cmd: self.cmd, dt, joints: &mut self.joints, speeds: &mut self.speeds, seen: &self.seen, enabled: self.enabled, near_station: self.near_station };
+            self.brain.update(&mut io);
+        }
+        for j in &mut self.joints { j.step(dt); }
+        // the drive: the swerve pushes on the chassis
+        let b = &mut physics.bodies[self.body];
+        let q = *b.rotation();
+        let yaw = {
+            let f = q * Vector::X;
+            (-f.z).atan2(f.x)
+        };
+        let mut c = self.cmd;
+        if !self.enabled { c.vx = 0.0; c.vz = 0.0; c.omega = 0.0; }
+        let sp = c.vx.hypot(c.vz);
+        if sp > self.max_speed { c.vx *= self.max_speed / sp; c.vz *= self.max_speed / sp; }
+        let w = c.omega.clamp(-self.max_omega, self.max_omega);
+        // (the swerve's frame: its x forward and z right, as the browser game's; the world's yaw is
+        // about +y, counterclockwise from above, which turns +x toward -z)
+        let down = vec![b.translation().y < 0.08; self.wheels.len()];
+        self.swerve.step(b, yaw as f64, c.vx as f64, c.vz as f64, w as f64, down, dt as f64);
+        // where the chassis will be after the step (its velocity as the drive leaves it)
+        let m = b.mass().max(1e-3);
+        let v = b.linvel() + b.user_force() / m * dt;
+        let iy = b.mass_properties().local_mprops.principal_inertia().y.max(1e-4);
+        let av = b.angvel() + b.user_torque() / iy * dt;
+        let next = Pose::from_parts(b.translation() + v * dt, Rotation::from_scaled_axis(av * dt) * q);
+        let poses = self.link_poses(next);
+        for (l, p) in self.links.iter().zip(poses) {
+            physics.bodies[l.body].set_next_kinematic_position(p);
+        }
+        // the rollers' surfaces as the code has them running (m/s)
+        for r in &self.rollers {
+            let sp = self.speeds.iter().find(|(g, _)| *g == r.group).map(|(_, s)| *s).unwrap_or(0.0);
+            rollers.speed(r.collider, sp);
+        }
+    }
+}

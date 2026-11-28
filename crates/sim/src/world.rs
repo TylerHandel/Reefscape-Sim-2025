@@ -1,0 +1,375 @@
+//! A match: the field, the pieces, the robots and the human players, stepped together; and the
+//! score, judged from where the pieces physically are.
+
+use rapier3d::prelude::*;
+use rapier3d::math::{Pose, Rotation, Vector};
+
+use crate::field::{self, Alliance, Field, IN};
+use crate::pieces::{self, Kind, Piece, ALGAE_R, CORAL_IR, CORAL_LEN};
+use crate::robot::{Build, Robot};
+use crate::rollers::Rollers;
+
+pub const DT: f32 = 1.0 / 120.0;
+/// the match's periods (s)
+pub const AUTO: f32 = 15.0;
+pub const TELEOP: f32 = 135.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase { Pre, Auto, Teleop, Done }
+
+/// Where a scored piece is (so it's counted once, and uncounted if it leaves)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Scored { No, Branch(Alliance, usize, bool), Trough(Alliance, bool), Processor(Alliance, bool), Net(Alliance, bool) }
+
+#[derive(Debug, Clone, Default)]
+pub struct Score { pub blue: i32, pub red: i32, pub coral: [[u8; 4]; 2], pub algae_net: [u8; 2], pub algae_processor: [u8; 2], pub leave: [i32; 2], pub barge: [i32; 2] }
+
+/// A human player at a CORAL STATION: how many CORAL they have, and how long until they can drop
+/// the next
+#[derive(Debug, Clone, Copy)]
+pub struct HumanPlayer { pub supply: u32, pub wait: f32 }
+
+pub struct World {
+    pub physics: PhysicsWorld,
+    pub rollers: Rollers,
+    pub field: Field,
+    pub pieces: Vec<Piece>,
+    pub scored: Vec<Scored>,
+    pub robots: Vec<Robot>,
+    pub hp: Vec<HumanPlayer>,
+    pub phase: Phase,
+    /// time into the current period (s)
+    pub clock: f32,
+    pub time: f32,
+    pub score: Score,
+    /// each robot's start (for LEAVE)
+    pub starts: Vec<Vector>,
+}
+
+impl World {
+    /// The field with its pieces staged, and the robots (blue's then red's) at their starts
+    pub fn new(blue: Vec<Build>, red: Vec<Build>) -> World {
+        let mut physics = PhysicsWorld::default();
+        physics.gravity = Vector::new(0.0, -9.81, 0.0);
+        physics.integration_parameters.dt = DT;
+        physics.integration_parameters.num_solver_iterations = 6;
+        let field = Field::build(&mut physics, [true; 6]);
+        let rollers = Rollers::default();
+        let mut w = World { physics, rollers, field, pieces: Vec::new(), scored: Vec::new(), robots: Vec::new(), hp: vec![HumanPlayer { supply: 29, wait: 0.0 }; 4], phase: Phase::Pre, clock: 0.0, time: 0.0, score: Score::default(), starts: Vec::new() };
+        w.stage();
+        for (alliance, builds) in [(Alliance::Blue, blue), (Alliance::Red, red)] {
+            let n = builds.len();
+            for (i, b) in builds.into_iter().enumerate() {
+                // (on the ROBOT STARTING LINE, facing the REEF, spread across the field)
+                let fy = field::W / 2.0 + (i as f32 - (n as f32 - 1.0) / 2.0) * 2.0;
+                let half = b.frame[0] / 2.0 + crate::robot::BUMPER_T;
+                let (x, z) = alliance.fw(field::START_FX + half - 0.05, fy);
+                let yaw = alliance.yaw(180.0);
+                let r = Robot::new(&mut w.physics, &w.rollers, b, alliance, Vector::new(x, 0.0, z), yaw);
+                w.starts.push(Vector::new(x, 0.0, z));
+                w.robots.push(r);
+            }
+        }
+        w
+    }
+
+    /// The pieces where a match starts them: a CORAL on each CORAL MARK with an ALGAE on top, and 6
+    /// ALGAE on each REEF
+    fn stage(&mut self) {
+        for a in [Alliance::Blue, Alliance::Red] {
+            for &(fx, fy) in &field::CORAL_MARKS {
+                let (x, z) = a.fw(fx, fy);
+                // (standing on end)
+                let c = pieces::coral(&mut self.physics, Pose::from_parts(Vector::new(x, CORAL_LEN / 2.0 + 0.002, z), Rotation::from_rotation_z(std::f32::consts::FRAC_PI_2)));
+                self.pieces.push(Piece { kind: Kind::Coral, body: c });
+                let g = pieces::algae(&mut self.physics, Vector::new(x, CORAL_LEN + ALGAE_R - 0.03, z));
+                self.pieces.push(Piece { kind: Kind::Algae, body: g });
+            }
+        }
+        for k in 0..2 {
+            let (_, c, faces, _) = self.field.reefs[k].clone();
+            for (f, face) in faces.iter().enumerate() {
+                // (resting on a face's two BRANCHES, against the column: high on every other face)
+                let high = f % 2 == 1;
+                let r = 25.4 * IN;
+                let h = if high { 50.0 * IN } else { 34.3 * IN };
+                let at = c + face.out * r + Vector::Y * h;
+                let g = pieces::algae(&mut self.physics, at);
+                self.pieces.push(Piece { kind: Kind::Algae, body: g });
+            }
+        }
+        self.scored = vec![Scored::No; self.pieces.len()];
+    }
+
+    pub fn start(&mut self) { self.phase = Phase::Auto; self.clock = 0.0; for r in &mut self.robots { r.enabled = true; } }
+
+    /// One step
+    pub fn step(&mut self) {
+        let dt = DT;
+        // the match clock
+        match self.phase {
+            Phase::Auto => { self.clock += dt; if self.clock >= AUTO { self.phase = Phase::Teleop; self.clock = 0.0; self.judge_leave(); } }
+            Phase::Teleop => { self.clock += dt; if self.clock >= TELEOP { self.phase = Phase::Done; self.clock = 0.0; for r in &mut self.robots { r.enabled = false; } self.judge_barge(); } }
+            _ => {}
+        }
+        // what each robot's sensors see
+        for ri in 0..self.robots.len() {
+            let chassis = self.robots[ri].pose(&self.physics);
+            let poses = self.robots[ri].link_poses(chassis);
+            let r = &mut self.robots[ri];
+            for (zi, z) in r.zones.iter().enumerate() {
+                let frame = match z.on { crate::robot::Parent::Chassis => chassis, crate::robot::Parent::Link(k) => poses[k] };
+                let inv = frame.inverse();
+                let mut seen = Vec::new();
+                for (pi, p) in self.pieces.iter().enumerate() {
+                    let b = &self.physics.bodies[p.body];
+                    let l = inv * b.translation() - z.center;
+                    if l.x.abs() <= z.half.x && l.y.abs() <= z.half.y && l.z.abs() <= z.half.z { seen.push((p.kind, pi)); }
+                }
+                r.seen[zi] = seen;
+            }
+        }
+        // (at one of its CORAL STATIONS: within a robot's length of the opening)
+        for r in &mut self.robots {
+            let p = self.physics.bodies[r.body].translation();
+            r.near_station = self.field.stations.iter().any(|s| s.alliance == r.alliance && Vector::new(s.mid.x - p.x, 0.0, s.mid.z - p.z).length() < r.half_l + crate::robot::BUMPER_T + 0.75);
+        }
+        for p in &self.pieces { self.physics.bodies[p.body].reset_forces(false); }
+        for r in &mut self.robots { r.pre_step(&mut self.physics, &self.rollers, dt); }
+        self.tread_springs();
+        self.human_players(dt);
+        self.physics.step_with_events(&self.rollers, &());
+        self.time += dt;
+        self.judge();
+    }
+
+    /// The rollers' treads push back on what's pressed into them (rollers.rs): each contact between
+    /// a roller and a piece, k times how far the piece is into the tread, on the piece
+    fn tread_springs(&mut self) {
+        let mut pushes: Vec<(RigidBodyHandle, Vector)> = Vec::new();
+        for r in &self.robots {
+            for rp in &r.rollers {
+                let Some(roller) = self.rollers.get(rp.collider) else { continue };
+                for pair in self.physics.narrow_phase.contact_pairs_with(rp.collider) {
+                    let rapier3d::geometry::PairContacts::Rigid(rc) = &pair.contacts else { continue };
+                    let (other, sign) = if pair.collider1 == rp.collider { (pair.collider2, 1.0f32) } else { (pair.collider1, -1.0) };
+                    let Some(ob) = self.physics.colliders.get(other).and_then(|c| c.parent()) else { continue };
+                    if !self.physics.bodies[ob].is_dynamic() { continue }
+                    for m in &rc.manifolds {
+                        let n = m.data.normal;
+                        let depth: f32 = m.points.iter().map(|p| (-p.dist).max(0.0)).fold(0.0, f32::max);
+                        if depth <= 0.0 { continue }
+                        // (the normal points from collider 1 to 2; the tread pushes the other away)
+                        pushes.push((ob, n * (sign * roller.k * depth.min(roller.give * 1.5))));
+                    }
+                }
+            }
+        }
+        for (b, f) in pushes { self.physics.bodies[b].add_force(f, true); }
+    }
+
+    /// The human players: each drops a CORAL into their chute when one of their robots wants one
+    /// (it's intaking near the station, or driving toward it without a CORAL), one at a time: the
+    /// next once the last has left the chute and they've reached for another
+    fn human_players(&mut self, dt: f32) {
+        for (si, st) in self.field.stations.clone().iter().enumerate() {
+            let hp = &mut self.hp[si];
+            hp.wait = (hp.wait - dt).max(0.0);
+            if hp.wait > 0.0 || hp.supply == 0 || self.phase == Phase::Done || self.phase == Phase::Pre { continue }
+            let wanted = self.robots.iter().any(|r| {
+                if r.alliance != st.alliance || !r.brain.wants_coral() { return false }
+                let b = &self.physics.bodies[r.body];
+                let p = b.translation();
+                let to = Vector::new(st.mid.x - p.x, 0.0, st.mid.z - p.z);
+                let d = to.length();
+                let toward = b.linvel().dot(to / d.max(1e-3));
+                (r.cmd.intake && d < 2.2) || (d < 5.0 && toward > 0.8) || d < 1.4
+            });
+            if !wanted { continue }
+            // (the chute clear: no CORAL near the drop or still sliding down)
+            let busy = self.pieces.iter().any(|p| p.kind == Kind::Coral && {
+                let q = self.physics.bodies[p.body].translation();
+                let rel = q - st.mid;
+                rel.dot(st.out) < 0.15 && rel.dot(st.out) > -0.9 && rel.dot(st.along).abs() < 1.1 && q.y > 0.85
+            });
+            if busy { continue }
+            // a CORAL down the chute near its top, end first (it slides out of the opening end first,
+            // into a robot's intake), a little off the middle and turned
+            let jitter = ((self.time * 7.31).sin()) * 0.25;
+            let c55 = field::station::CHUTE_DEG.to_radians();
+            let down = (st.out * c55.cos() - Vector::Y * c55.sin()).normalize();
+            let side = Rotation::from_axis_angle(Vector::Y, jitter * 0.3);
+            let rot = Rotation::from_rotation_arc(Vector::X, side * down);
+            let c = pieces::coral(&mut self.physics, Pose::from_parts(st.drop + st.along * (jitter * 0.6), rot));
+            self.physics.bodies[c].set_linvel(-st.out * 0.2 - Vector::Y * 0.3, true);
+            self.pieces.push(Piece { kind: Kind::Coral, body: c });
+            self.scored.push(Scored::No);
+            let hp = &mut self.hp[si];
+            hp.supply -= 1;
+            hp.wait = 1.2;
+        }
+    }
+
+    fn auto(&self) -> bool { self.phase == Phase::Auto }
+
+    /// LB / RB: the robot drives itself to the nearest face of its REEF, square to it, lined up on
+    /// the BRANCH that's on the left (or right) as the camera sees it (cam_right: the camera's right,
+    /// level). The command (field velocity, turn) that takes it there.
+    pub fn align(&self, ri: usize, cam_right: Vector, left: bool) -> (f32, f32, f32) {
+        let r = &self.robots[ri];
+        let b = &self.physics.bodies[r.body];
+        let p = b.translation();
+        let (_, _, faces, _) = self.field.reef(r.alliance);
+        let Some(face) = faces.iter().min_by(|a, b| (a.mid - p).length().total_cmp(&(b.mid - p).length())) else { return (0.0, 0.0, 0.0) };
+        let out = face.out;
+        let side = Vector::new(-out.z, 0.0, out.x);
+        let back = r.half_l + crate::robot::BUMPER_T + 0.015;
+        let spots = [face.mid + out * back + side * field::reef::SIDE, face.mid + out * back - side * field::reef::SIDE];
+        // (which is on the camera's left)
+        let (a, bb) = (spots[0].dot(cam_right), spots[1].dot(cam_right));
+        let want = if (a < bb) == left { spots[0] } else { spots[1] };
+        let d = Vector::new(want.x - p.x, 0.0, want.z - p.z);
+        let dist = d.length();
+        // (fast from afar, easing in: as fast as stops it there)
+        let speed = (2.0 * 5.0 * dist).sqrt().min(r.max_speed * 0.9).min(dist * 6.0);
+        let v = if dist > 1e-4 { d / dist * speed } else { Vector::ZERO };
+        let f = *b.rotation() * Vector::X;
+        let yaw = (-f.z).atan2(f.x);
+        let goal = (out.z).atan2(-out.x);
+        let mut e = goal - yaw;
+        while e > std::f32::consts::PI { e -= std::f32::consts::TAU; }
+        while e < -std::f32::consts::PI { e += std::f32::consts::TAU; }
+        (v.x, v.z, (e * 7.0).clamp(-r.max_omega, r.max_omega))
+    }
+
+    /// Each piece judged where it is: a CORAL on a BRANCH (the BRANCH inside its volume) or in a
+    /// trough; an ALGAE through a PROCESSOR or in a NET. Points for each the first time, taken back
+    /// if it leaves.
+    fn judge(&mut self) {
+        let touching_robot = |w: &World, b: RigidBodyHandle| -> bool {
+            let body = &w.physics.bodies[b];
+            body.colliders().iter().any(|&c| w.physics.narrow_phase.contact_pairs_with(c).any(|pair| {
+                let other = if pair.collider1 == c { pair.collider2 } else { pair.collider1 };
+                let ob = w.physics.colliders.get(other).and_then(|o| o.parent());
+                pair.has_any_active_contact() && ob.is_some_and(|ob| w.robots.iter().any(|r| r.body == ob || r.links.iter().any(|l| l.body == ob)))
+            }))
+        };
+        for i in 0..self.pieces.len() {
+            let p = self.pieces[i];
+            let b = &self.physics.bodies[p.body];
+            let now = match p.kind {
+                Kind::Coral => {
+                    let (axis, mid) = pieces::coral_axis(b);
+                    let inside = |q: Vector| { let r = q - mid; let a = r.dot(axis); a.abs() < CORAL_LEN / 2.0 && (r - axis * a).length() < CORAL_IR + 0.004 };
+                    let mut s = Scored::No;
+                    'reefs: for (alliance, c, faces, branches) in &self.field.reefs {
+                        for (bi, br) in branches.iter().enumerate() {
+                            // (any of the BRANCH's last 25 cm inside the CORAL)
+                            let d = (br.tip - br.base).normalize();
+                            if (0..6).any(|k| inside(br.tip - d * (k as f32 * 0.05))) { s = Scored::Branch(*alliance, bi, false); break 'reefs; }
+                        }
+                        // (in a trough: low against a face)
+                        for f in faces {
+                            let rel = mid - *c;
+                            let out = rel.dot(f.out);
+                            let along = rel.dot(Vector::new(-f.out.z, 0.0, f.out.x));
+                            if mid.y > 0.28 && mid.y < 0.62 && out > field::reef::APOTHEM - field::reef::TROUGH_DEPTH - 0.05 && out < field::reef::APOTHEM + 0.08 && along.abs() < 0.48 {
+                                s = Scored::Trough(*alliance, false);
+                                break 'reefs;
+                            }
+                        }
+                    }
+                    s
+                }
+                Kind::Algae => {
+                    let q = b.translation();
+                    let mut s = Scored::No;
+                    for (alliance, mid, out) in &self.field.processors {
+                        if (q - *mid).dot(*out) > 0.35 && (q - *mid).length() < 1.5 { s = Scored::Processor(*alliance, false); }
+                    }
+                    for (alliance, mid, half) in &self.field.nets {
+                        let rel = q - *mid;
+                        if rel.x.abs() < half[0] && rel.z.abs() < half[1] && q.y > mid.y - 0.05 && q.y < field::barge::TOP + ALGAE_R && b.linvel().length() < 1.0 {
+                            s = Scored::Net(*alliance, false);
+                        }
+                    }
+                    s
+                }
+            };
+            let was = self.scored[i];
+            let same = |a: Scored, b: Scored| match (a, b) {
+                (Scored::Branch(x, i, _), Scored::Branch(y, j, _)) => x == y && i == j,
+                (Scored::Trough(x, _), Scored::Trough(y, _)) | (Scored::Processor(x, _), Scored::Processor(y, _)) | (Scored::Net(x, _), Scored::Net(y, _)) => x == y,
+                (Scored::No, Scored::No) => true,
+                _ => false,
+            };
+            if same(was, now) { continue }
+            // (a scored CORAL or NET ALGAE mustn't be touching its alliance's robot; a PROCESSOR one
+            // has gone through)
+            if !matches!(now, Scored::No | Scored::Processor(..)) && touching_robot(self, p.body) { continue }
+            // (a CORAL is held on a branch only if it's settled there: slow)
+            if matches!(now, Scored::Branch(..) | Scored::Trough(..)) && b.linvel().length() > 0.6 { continue }
+            // a processed ALGAE stays scored
+            if matches!(was, Scored::Processor(..)) { continue }
+            self.points(was, -1);
+            let auto = self.auto();
+            let now = match now { Scored::Branch(a, i, _) => Scored::Branch(a, i, auto), Scored::Trough(a, _) => Scored::Trough(a, auto), Scored::Processor(a, _) => Scored::Processor(a, auto), Scored::Net(a, _) => Scored::Net(a, auto), s => s };
+            self.points(now, 1);
+            self.scored[i] = now;
+        }
+    }
+
+    fn points(&mut self, s: Scored, sign: i32) {
+        let (a, pts, which) = match s {
+            Scored::No => return,
+            Scored::Branch(a, bi, auto) => {
+                let level = self.field.reef(a).3[bi].level;
+                let p = match (level, auto) { (2, true) => 4, (2, false) => 3, (3, true) => 6, (3, false) => 4, (_, true) => 7, (_, false) => 5 };
+                (a, p, Some(level as usize - 1))
+            }
+            Scored::Trough(a, auto) => (a, if auto { 3 } else { 2 }, Some(0)),
+            Scored::Processor(a, _) => { let k = if a == Alliance::Blue { 0 } else { 1 }; self.score.algae_processor[k] = (self.score.algae_processor[k] as i32 + sign) as u8; (a, 6, None) }
+            Scored::Net(a, _) => { let k = if a == Alliance::Blue { 0 } else { 1 }; self.score.algae_net[k] = (self.score.algae_net[k] as i32 + sign) as u8; (a, 4, None) }
+        };
+        let k = if a == Alliance::Blue { 0 } else { 1 };
+        if let Some(l) = which { self.score.coral[k][l] = (self.score.coral[k][l] as i32 + sign) as u8; }
+        if a == Alliance::Blue { self.score.blue += sign * pts; } else { self.score.red += sign * pts; }
+    }
+
+    /// LEAVE: each robot whose bumpers are clear of its ROBOT STARTING LINE at AUTO's end
+    fn judge_leave(&mut self) {
+        for r in &self.robots {
+            let p = self.physics.bodies[r.body].translation();
+            let (line_x, _) = r.alliance.fw(field::START_FX, 0.0);
+            let clear = (p.x - line_x).abs() > r.half_l + crate::robot::BUMPER_T && (p.x - line_x).signum() == (field::HL * if r.alliance == Alliance::Blue { -1.0 } else { 1.0 } - line_x).signum();
+            if clear {
+                let k = if r.alliance == Alliance::Blue { 0 } else { 1 };
+                self.score.leave[k] += 3;
+                if k == 0 { self.score.blue += 3 } else { self.score.red += 3 }
+            }
+        }
+    }
+
+    /// The BARGE at the match's end: off the carpet on a CAGE (deep 12, shallow 6), or PARKED in the
+    /// BARGE ZONE (2)
+    fn judge_barge(&mut self) {
+        for r in &self.robots {
+            let b = &self.physics.bodies[r.body];
+            let p = b.translation();
+            let k = if r.alliance == Alliance::Blue { 0 } else { 1 };
+            let bx = field::barge::FX - field::HL;
+            let near = |c: &Vector| (p.x - c.x).abs() < 0.9 && (p.z - c.z).abs() < 0.6;
+            let mut pts = 0;
+            if p.y > 0.06 {
+                if let Some(&(_, _, deep)) = self.field.cages.iter().find(|(a, c, _)| *a == r.alliance && near(c)) { pts = if deep { 12 } else { 6 }; }
+            }
+            if pts == 0 {
+                let s = if r.alliance == Alliance::Blue { -1.0 } else { 1.0 };
+                let zone_z = (field::barge::CAGES[0] + field::barge::CAGES[2]) / 2.0 * s;
+                if (p.x - bx).abs() < field::barge::DEPTH / 2.0 + 0.03 + r.half_l + crate::robot::BUMPER_T && (p.z - zone_z).abs() < 1.86 + r.half_w { pts = 2; }
+            }
+            self.score.barge[k] += pts;
+            if k == 0 { self.score.blue += pts } else { self.score.red += pts }
+        }
+    }
+}

@@ -1,0 +1,67 @@
+//! The game pieces as bodies.
+//!   - CORAL: 11 7/8 in of 4 in Schedule 40 cellular-core PVC (4.5 in outside, 4 in inside), about
+//!     0.65 kg. Built from its wall: 12 segments round the bore, so a BRANCH really goes inside it,
+//!     and capped hollow ends.
+//!   - ALGAE: a 16.25 in rubber playground ball, about 0.68 kg: bouncy, grippy, a little soft.
+
+use rapier3d::prelude::*;
+use rapier3d::math::{Pose, Rotation, Vector};
+
+use crate::field::{group, IN};
+
+pub const CORAL_LEN: f32 = 11.875 * IN;
+pub const CORAL_OR: f32 = 4.5 * IN / 2.0;
+pub const CORAL_IR: f32 = 4.0 * IN / 2.0;
+pub const CORAL_MASS: f32 = 0.65;
+pub const ALGAE_R: f32 = 16.25 * IN / 2.0;
+pub const ALGAE_MASS: f32 = 0.68;
+/// how many segments a CORAL's wall is made of
+const SEGMENTS: usize = 12;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind { Coral, Algae }
+
+/// A piece: its body, and what it is
+#[derive(Debug, Clone, Copy)]
+pub struct Piece { pub kind: Kind, pub body: RigidBodyHandle }
+
+fn groups() -> InteractionGroups { InteractionGroups::new(group::PIECE, Group::ALL, InteractionTestMode::And) }
+
+/// A CORAL at pose p (its axis along its local x)
+pub fn coral(physics: &mut PhysicsWorld, p: Pose) -> RigidBodyHandle {
+    let body = physics.insert_body(RigidBodyBuilder::dynamic().pose(p).linear_damping(0.05).angular_damping(0.2).ccd_enabled(true).can_sleep(true));
+    let mid = (CORAL_OR + CORAL_IR) / 2.0;
+    let t = CORAL_OR - CORAL_IR;
+    let w = std::f32::consts::TAU * mid / SEGMENTS as f32 * 0.55;
+    let m = CORAL_MASS / SEGMENTS as f32;
+    for k in 0..SEGMENTS {
+        let a = k as f32 / SEGMENTS as f32 * std::f32::consts::TAU;
+        // (each a slab of the wall: along the axis, round it, through it)
+        let at = Vector::new(0.0, a.cos() * mid, a.sin() * mid);
+        let rot = Rotation::from_rotation_x(a);
+        physics.insert_collider(
+            ColliderBuilder::round_cuboid(CORAL_LEN / 2.0 - 0.002, t / 2.0 - 0.0015, w - 0.0015, 0.0015)
+                .position(Pose::from_parts(at, rot))
+                .mass(m)
+                .friction(0.45)
+                .restitution(0.15)
+                .collision_groups(groups())
+                .active_events(ActiveEvents::empty()),
+            Some(body),
+        );
+    }
+    body
+}
+
+/// An ALGAE at position at
+pub fn algae(physics: &mut PhysicsWorld, at: Vector) -> RigidBodyHandle {
+    let body = physics.insert_body(RigidBodyBuilder::dynamic().translation(at).linear_damping(0.08).angular_damping(0.3).ccd_enabled(true).can_sleep(true));
+    physics.insert_collider(
+        ColliderBuilder::ball(ALGAE_R).mass(ALGAE_MASS).friction(0.9).restitution(0.55).collision_groups(groups()),
+        Some(body),
+    );
+    body
+}
+
+/// A CORAL's axis (unit, world) and its middle
+pub fn coral_axis(b: &RigidBody) -> (Vector, Vector) { (*b.rotation() * Vector::X, b.translation()) }

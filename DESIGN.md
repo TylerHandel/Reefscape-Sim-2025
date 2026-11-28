@@ -1,0 +1,69 @@
+# Reefscape sim: design
+
+A native (Rust, Bevy, Rapier) simulator of an FRC REEFSCAPE-style match, built on what
+rebuilt-sim-native taught: the robots are their real mechanisms, and the game pieces are physical
+bodies that those mechanisms move. **Nothing teleports.** If a robot only works when a piece is
+moved by code, the robot isn't modeled right yet.
+
+## Physics rules
+
+- **Game pieces** are rigid bodies: CORAL is a hollow PVC tube (4.5 in OD, 4 in ID, 11 7/8 in long,
+  ~0.65 kg), built from wall segments so a BRANCH really goes inside it; ALGAE is a 16.25 in rubber
+  ball (~0.68 kg), bouncy and grippy.
+- **Mechanisms** (elevator stages, arms, wrists, intake pivots, funnels) are bodies that follow their
+  motors: each joint moves toward its target no faster than its motor and gearing allow, and its
+  parts are colliders that pieces meet.
+- **Every roller is modeled**: a roller is a collider whose surface moves (Rapier's contact hook
+  sets the contact's tangent velocity to the roller's surface speed), so a piece is pulled in,
+  pushed out or held only by friction and contact. Intakes, handoffs, indexers and end effectors
+  are chains of these.
+- **Sensors** are what the teams' code reads (beam breaks, current spikes): a geometric check that a
+  piece is in a zone, never a shortcut that moves it.
+- **Human players** add CORAL from their supply by dropping it into the CORAL STATION's chute; it
+  slides down the 55-degree chute and out of the opening like the real one.
+- **Scoring** is judged from where the pieces physically are, as the referees and FMS do.
+
+## Field
+
+From the 2025 game manual (section 5) and WPILib's welded-field AprilTag layout
+(assets/apriltags-2025.json): 17.548 m x 8.052 m; REEFs centered 12 ft from each ALLIANCE WALL
+(blue at x = 4.489 m), 65.5 in across flats; BRANCH pipes 1-1/4 in steel, 13 in apart on a face;
+L2 and L3 angled up 35 degrees with tips at 31 7/8 in and 47 5/8 in, L4 vertical to 72 in, L1 trough
+front edge at 18 in; CORAL STATION opening 6 ft 4 in x 7 in at 37 1/2 in, 55-degree chute; PROCESSOR
+opening 28 x 20 in at 7 in; BARGE 29 ft 2 in x 3 ft 8 in x 8 ft 5 in, truss at 5 ft 2 in, CAGES 2 ft x
+7 3/8 in at 3 ft 5 1/2 in, 7 ft 3/8 in and 10 ft 7 3/8 in from mid-field, NET low point 6 ft 4 in;
+CORAL MARKS 48 in from the ALLIANCE WALL at 86.5, 158.5 and 230.5 in.
+
+World frame: x along the field (blue wall at -L/2), y up, z across (field y = 0 at z = +W/2).
+
+## Controls (the user's spec)
+
+Driving as in MoSimulator / FRSim (left stick translate field-relative, right stick rotate), plus:
+
+| Input | Action |
+| --- | --- |
+| LB / RB | Auto-align to the nearest REEF face's left / right BRANCH (left and right as the camera sees it) |
+| Y | L4 (holding ALGAE: BARGE / NET) |
+| X | L3 (no CORAL: ALGAE intake at the high ALGAE) |
+| B | L2 (no CORAL: ALGAE intake at the low ALGAE) |
+| A | L1 (holding ALGAE: PROCESSOR) |
+| RT | Score |
+| LT | Intake (CORAL or ALGAE, by the mode) |
+| D-pad up / down | CORAL mode / ALGAE mode |
+| D-pad left | Cycle the camera |
+| Left stick press | Climb |
+| Right stick press | Swap the camera's orientation |
+
+Robots built for it can take a CORAL while holding an ALGAE.
+
+## Human player feeding
+
+The human player drops a CORAL into the chute when the robot at that station wants one: it's
+intaking near the station, or it's driving toward the station without a CORAL. One at a time, with a
+short reach-and-drop delay, so a robot that sits there and intakes gets a steady feed and nothing
+piles up in the chute.
+
+## Robots (first set)
+
+2910 Jack in the Bot (Spectre), 5940 BREAD (Taiyaki), 1678 Citrus Circuits, 1690 Orbit: each from its
+team's published CAD, binder and code where public, mechanism by mechanism.
