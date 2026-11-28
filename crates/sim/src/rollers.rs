@@ -19,17 +19,19 @@ use rapier3d::math::Vector;
 /// (m/s, turning right-handed about the axis), its tread's give (m) and spring (N/m). A belt: the
 /// way its surface moves (local, unit) instead of an axis.
 #[derive(Debug, Clone, Copy)]
-pub struct Roller { pub axis: Vector, pub center: Vector, pub radius: f32, pub belt: Option<Vector>, pub speed: f32, pub give: f32, pub k: f32, pub press: Vector }
+pub struct Roller { pub axis: Vector, pub center: Vector, pub radius: f32, pub belt: Option<Vector>, pub speed: f32, pub give: f32, pub k: f32, pub press: Vector, pub travel: f32 }
 
 impl Roller {
     /// a roller of radius r turning about `axis` through `center` (its link's frame)
-    pub fn about(axis: Vector, center: Vector, r: f32, give: f32, k: f32) -> Self { Roller { axis: axis.normalize(), center, radius: r, belt: None, speed: 0.0, give, k, press: Vector::ZERO } }
+    pub fn about(axis: Vector, center: Vector, r: f32, give: f32, k: f32) -> Self { Roller { axis: axis.normalize(), center, radius: r, belt: None, speed: 0.0, give, k, press: Vector::ZERO, travel: 0.015 } }
     /// a belt (or a plate of wheels) whose surface moves along `dir` (its link's frame)
-    pub fn belt(dir: Vector, give: f32, k: f32) -> Self { Roller { axis: Vector::X, center: Vector::ZERO, radius: 0.0, belt: Some(dir.normalize()), speed: 0.0, give, k, press: Vector::ZERO } }
+    pub fn belt(dir: Vector, give: f32, k: f32) -> Self { Roller { axis: Vector::X, center: Vector::ZERO, radius: 0.0, belt: Some(dir.normalize()), speed: 0.0, give, k, press: Vector::ZERO, travel: 0.015 } }
 
     /// the way its tread gives when a piece presses on it (its link's frame: from the piece toward
     /// the roller): it rides on a slide that way, sprung (k), rigid every other way
     pub fn press(mut self, dir: Vector) -> Self { self.press = dir.normalize(); self }
+    /// how far its slide lets it give (m; 15 mm unless set)
+    pub fn travel(mut self, t: f32) -> Self { self.travel = t; self }
 
     /// its surface's velocity at world point p (relative to its own body), world frame
     pub fn surface(&self, col: &Collider, p: Vector) -> Vector {

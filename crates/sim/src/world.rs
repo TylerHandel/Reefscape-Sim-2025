@@ -140,6 +140,7 @@ impl World {
         for r in &mut self.robots { r.pre_step(&mut self.physics, &self.rollers, dt); }
         self.human_players(dt);
         self.physics.step_with_events(&self.rollers, &());
+        for r in &mut self.robots { r.stall(&self.physics, &self.pieces); }
         self.time += dt;
         self.judge();
     }
@@ -208,6 +209,10 @@ impl World {
         // (which is on the camera's left; without a CORAL, the face's middle, where its ALGAE is)
         let (a, bb) = (spots[0].dot(cam_right), spots[1].dot(cam_right));
         let want = if !r.brain.holding().0 { face.mid + out * back } else if (a < bb) == left { spots[0] } else { spots[1] };
+        // (as the teams' auto-align does: the last half meter in only once the mechanism has got
+        // where it's going, so nothing swings into the REEF)
+        let moving = r.joints.iter().any(|j| (j.q - j.target.clamp(j.lo, j.hi)).abs() > 0.04);
+        let want = if moving { want + out * 0.45 } else { want };
         let d = Vector::new(want.x - p.x, 0.0, want.z - p.z);
         let dist = d.length();
         // (fast from afar, easing in: as fast as stops it there)

@@ -49,14 +49,17 @@ pub struct Joint {
     pub target: f32,
     /// how much of its speed (and its acceleration, squared) its code lets it use now (1: all)
     pub slow: f32,
+    /// where it was before this step (a stall puts it back)
+    pub prev: f32,
 }
 
 impl Joint {
     pub fn new(name: &'static str, kind: JointKind, parent: Parent, origin: Pose, lo: f32, hi: f32, vmax: f32, amax: f32, q0: f32) -> Self {
-        Joint { name, kind, parent, origin, lo, hi, vmax, amax, q: q0, v: 0.0, target: q0, slow: 1.0 }
+        Joint { name, kind, parent, origin, lo, hi, vmax, amax, q: q0, v: 0.0, target: q0, slow: 1.0, prev: q0 }
     }
     /// one step of its motion profile toward its target
     fn step(&mut self, dt: f32) {
+        self.prev = self.q;
         let goal = self.target.clamp(self.lo, self.hi);
         let err = goal - self.q;
         // (the speed that still stops at the goal, capped; reached with at most amax)
@@ -243,7 +246,12 @@ impl Robot {
         for (on, cb, roller) in b.parts {
             let mut cb = cb.collision_groups(mech_g);
             // (rollers: grippy treads, their grip what counts against whatever they touch)
-            if roller.is_some() { cb = cb.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS).friction(1.4).friction_combine_rule(CoefficientCombineRule::Max); }
+            // (a roller on a mechanism rides on its own sprung body: like the mechanism it's on (which
+            // moves regardless of the field), it meets only the pieces)
+            if roller.is_some() {
+                cb = cb.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS).friction(1.4).friction_combine_rule(CoefficientCombineRule::Max);
+                if on != Parent::Chassis { cb = cb.collision_groups(InteractionGroups::new(group::MECH, group::PIECE | group::CORAL, InteractionTestMode::And)); }
+            }
             let target = match on { Parent::Chassis => body, Parent::Link(k) => links[k].body };
             // (a roller's axis and center are given in its link's frame: the hook reads them in the
             // collider's own)
@@ -273,7 +281,7 @@ impl Robot {
                 let f2 = Pose::from_parts(Vector::ZERO, local.rotation.inverse() * turn);
                 let mut j = GenericJointBuilder::new(JointAxesMask::LOCKED_PRISMATIC_AXES).local_frame1(f1).local_frame2(f2);
                 if r.press.length_squared() > 0.5 {
-                    j = j.limits(JointAxis::LinX, [-0.004, 0.015]).motor_model(JointAxis::LinX, MotorModel::ForceBased).motor_position(JointAxis::LinX, 0.0, r.k, 2.0 * (r.k * m).sqrt());
+                    j = j.limits(JointAxis::LinX, [-0.004, r.travel]).motor_model(JointAxis::LinX, MotorModel::ForceBased).motor_position(JointAxis::LinX, 0.0, r.k, 2.0 * (r.k * m).sqrt());
                 } else {
                     j = j.limits(JointAxis::LinX, [0.0, 0.0]);
                 }
@@ -303,6 +311,37 @@ impl Robot {
     pub fn pose(&self, physics: &PhysicsWorld) -> Pose { *physics.bodies[self.body].position() }
 
     /// Each link's pose for the chassis at `chassis` (world)
+    /// A mechanism stalls rather than crush a piece: its motors can only push so hard, so where
+    /// a link would drive a piece deep into it (pinned against the field or the robot), the joints
+    /// stop where they were this step.
+    pub fn stall(&mut self, physics: &PhysicsWorld, pieces: &[crate::pieces::Piece]) {
+        let mut crush = false;
+        'all: for cols in &self.link_colliders {
+            for &c in cols {
+                // (its rigid parts: a roller gives on its own spring)
+                if self.rollers.iter().any(|r| r.collider == c) { continue }
+                for pair in physics.narrow_phase.contact_pairs_with(c) {
+                    if !pair.has_any_active_contact() { continue }
+                    let other = if pair.collider1 == c { pair.collider2 } else { pair.collider1 };
+                    let Some(ob) = physics.colliders.get(other).and_then(|o| o.parent()) else { continue };
+                    if !pieces.iter().any(|p| p.body == ob) { continue }
+                    // (pinned: the piece is also against the field)
+                    let pinned = physics.bodies[ob].colliders().iter().any(|&pc| physics.narrow_phase.contact_pairs_with(pc).any(|q| {
+                        let o = if q.collider1 == pc { q.collider2 } else { q.collider1 };
+                        q.has_any_active_contact() && physics.colliders.get(o).and_then(|o| o.parent()).is_some_and(|b| physics.bodies[b].is_fixed())
+                    }));
+                    if !pinned { continue }
+                    let depth = pair.manifolds().iter().flat_map(|m| m.points.iter().map(|p| p.dist)).fold(0.0f32, f32::min);
+                    if depth < -0.012 {
+                        if std::env::var("STALLDBG").is_ok() { let cc = &physics.colliders[c]; eprintln!("stall: link collider {:?} ({:?} at {:?} on its link) piece {:?} depth {:.3}", c.into_raw_parts().0, cc.shape().shape_type(), cc.position_wrt_parent().map(|p| p.translation), ob.into_raw_parts().0, depth); }
+                        crush = true; break 'all;
+                    }
+                }
+            }
+        }
+        if crush { for j in &mut self.joints { j.q = j.prev; j.v = 0.0; } }
+    }
+
     pub fn link_poses(&self, chassis: Pose) -> Vec<Pose> {
         let mut out: Vec<Pose> = Vec::with_capacity(self.joints.len());
         for j in &self.joints {

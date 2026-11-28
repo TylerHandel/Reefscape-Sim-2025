@@ -19,7 +19,7 @@ impl Script {
 
     /// what the scene starts with
     pub fn setup(&self, w: &mut World, ri: usize) {
-        if self.name == "intake" || self.name.starts_with("score") { coral_ahead(w, ri, 1.25, self.angle); }
+        if self.name == "intake" || self.name.starts_with("score") || self.name.starts_with("raise") { coral_ahead(w, ri, 1.25, self.angle); }
         if self.name == "groundalgae" || self.name == "net" || self.name == "processor" { algae_ahead(w, ri, 1.4); }
     }
 
@@ -54,6 +54,14 @@ impl Script {
                 face_yaw(&mut c, -st.out);
                 drive(&mut c, Vector::new(spot.x, 0.0, spot.z), 3.0);
                 c.intake = !holding;
+            }
+            // ("raise<L>": as "intake", then raise to L<L> standing still: the mechanism alone)
+            s if s.starts_with("raise") => {
+                let level: u8 = s[5..].parse().unwrap_or(4);
+                c.intake = !holding && self.phase == 0;
+                if t > 0.6 && !holding && self.phase == 0 { c.vx = fwd.x * 0.6; c.vz = fwd.z * 0.6; }
+                if holding && self.phase == 0 { self.phase = 1; self.t0 = t; }
+                if self.phase == 1 && t > self.t0 + 1.0 { c.level = Some(level); self.phase = 2; }
             }
             s if s.starts_with("score") => {
                 let level: u8 = s[5..].parse().unwrap_or(4);
@@ -103,7 +111,13 @@ impl Script {
                     drive(&mut c, Vector::new(spot.x, 0.0, spot.z), 3.0);
                     let there = Vector::new(spot.x - p.x, 0.0, spot.z - p.z).length() < 0.05;
                     if self.phase == 1 && there { c.level = Some(if self.name == "net" { 4 } else { 1 }); self.phase = 2; self.t0 = t; }
-                    if self.phase == 2 && t > self.t0 + 1.6 { self.phase = 3; self.t0 = t; }
+                    // (at the NET: raised, then up to the BARGE, the ALGAE over the NET)
+                    if self.phase >= 2 && self.name == "net" && t > self.t0 + 1.6 {
+                        let close = spot + face * 0.25;
+                        c.vx = 0.0; c.vz = 0.0;
+                        drive(&mut c, Vector::new(close.x, 0.0, close.z), 1.0);
+                        if self.phase == 2 && Vector::new(close.x - p.x, 0.0, close.z - p.z).length() < 0.05 { self.phase = 3; self.t0 = t; }
+                    } else if self.phase == 2 && t > self.t0 + 1.6 { self.phase = 3; self.t0 = t; }
                     if self.phase == 3 { c.score = t < self.t0 + 0.4; }
                 }
             }
