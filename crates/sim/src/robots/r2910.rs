@@ -166,6 +166,10 @@ impl Brain for Spectre {
         io.go("extend", e);
         io.go("wrist", w);
         io.spin("coral", coral_w);
+        // (the funnel's belts only while taking one in)
+        let f = if coral_w > 2.0 { coral_w } else { 0.0 };
+        io.spin("funnel_l", f);
+        io.spin("funnel_r", f);
         io.spin("algae", algae_w);
     }
     fn holding(&self) -> (bool, bool) { (self.coral, self.algae) }
@@ -223,10 +227,15 @@ pub fn build() -> Build {
         parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.06, r).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("coral", Roller::about(-Vector::Z, c, r, give, k)))));
     }
     for s in [1.0f32, -1.0] {
+        // (one side longer than the other: a CORAL squarely across the mouth meets the long one's
+        // belt first, and it turns it)
         let flare = 0.5f32;
-        let len = 0.16;
+        let len = if s > 0.0 { 0.24 } else { 0.14 };
         let c = Vector::new(0.49 + len / 2.0 * flare.cos(), 0.0, s * (CORAL_OR + 0.03 + len / 2.0 * flare.sin()));
-        parts.push((Parent::Link(2), ColliderBuilder::cuboid(len / 2.0, CORAL_OR + 0.01, 0.004).position(Pose::from_parts(c, Rotation::from_rotation_y(-s * flare))).friction(0.15), None));
+        // (each a belt running toward the mouth: a CORAL lying across the mouth has one end
+        // dragged in, which turns it end-first)
+        let belt = Roller::belt(-Vector::new(flare.cos(), 0.0, s * flare.sin()), 0.0, 2000.0);
+        parts.push((Parent::Link(2), ColliderBuilder::cuboid(len / 2.0, CORAL_OR + 0.01, 0.006).position(Pose::from_parts(c, Rotation::from_rotation_y(-s * flare))), Some((if s > 0.0 { "funnel_l" } else { "funnel_r" }, belt))));
     }
     // the back stop (the CORAL stops against it, unless the wheels run it out the back)
     parts.push((Parent::Link(2), ColliderBuilder::cuboid(0.006, CORAL_OR + 0.02, HALF_W + 0.03).translation(Vector::new(-0.02, 0.0, 0.0)), None));
