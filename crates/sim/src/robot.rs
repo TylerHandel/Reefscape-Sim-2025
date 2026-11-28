@@ -192,6 +192,8 @@ pub struct Robot {
     pub reef_gap: f32,
     /// how deep a pinned piece was pressed into one of its links last step (m, negative)
     pub crush: f32,
+    /// pieces held to suction cups: the cup, the piece's body, the joint holding it
+    pub held: Vec<(ColliderHandle, RigidBodyHandle, ImpulseJointHandle)>,
     /// the colliders of each link (for drawing)
     pub link_colliders: Vec<Vec<ColliderHandle>>,
     pub chassis_colliders: Vec<ColliderHandle>,
@@ -309,12 +311,46 @@ impl Robot {
         Robot {
             team: b.team, name: b.name, alliance, body, half_l: hl, half_w: hw, swerve, max_speed: b.max_speed, max_omega: b.max_omega,
             joints, links, rollers: rollers_v, zones: b.zones, seen: vec![Vec::new(); n], speeds: Vec::new(), brain: b.brain,
-            cmd: Command::default(), enabled: false, near_station: false, reef_gap: 9.0, crush: 0.0, link_colliders, chassis_colliders, wheel_bodies, wheels,
+            cmd: Command::default(), enabled: false, near_station: false, reef_gap: 9.0, crush: 0.0, held: Vec::new(), link_colliders, chassis_colliders, wheel_bodies, wheels,
         }
     }
 
     /// The chassis's pose
     pub fn pose(&self, physics: &PhysicsWorld) -> Pose { *physics.bodies[self.body].position() }
+
+    /// Its suction cups, after the step: one switched on (run over 0.5) that a piece touches holds
+    /// it where it is against it (a joint keeping the piece where it is to the cup's link); one
+    /// switched off lets go
+    pub fn suction(&mut self, physics: &mut PhysicsWorld, rollers: &crate::rollers::Rollers, pieces: &[crate::pieces::Piece]) {
+        for rp in &self.rollers {
+            let Some(r) = rollers.get(rp.collider) else { continue };
+            if !r.suction { continue }
+            let on = self.speeds.iter().find(|(g, _)| *g == rp.group).is_some_and(|(_, s)| *s > 0.5);
+            let holding = self.held.iter().position(|(c, _, _)| *c == rp.collider);
+            match (on, holding) {
+                (false, Some(i)) => {
+                    let (_, _, j) = self.held.remove(i);
+                    physics.impulse_joints.remove(j, true);
+                }
+                (true, None) => {
+                    let Some(link) = physics.colliders[rp.collider].parent() else { continue };
+                    let touching = physics.narrow_phase.contact_pairs_with(rp.collider).find_map(|pair| {
+                        if !pair.has_any_active_contact() { return None }
+                        let other = if pair.collider1 == rp.collider { pair.collider2 } else { pair.collider1 };
+                        let ob = physics.colliders.get(other)?.parent()?;
+                        pieces.iter().any(|p| p.body == ob).then_some(ob)
+                    });
+                    if let Some(pb) = touching {
+                        let rel = physics.bodies[link].position().inverse() * *physics.bodies[pb].position();
+                        let j = FixedJointBuilder::new().local_frame1(rel).local_frame2(Pose::IDENTITY);
+                        let h = physics.impulse_joints.insert(link, pb, j, true);
+                        self.held.push((rp.collider, pb, h));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 
     /// Each link's pose for the chassis at `chassis` (world)
     /// A mechanism stalls rather than crush a piece: its motors can only push so hard, so where

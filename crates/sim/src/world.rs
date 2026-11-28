@@ -141,6 +141,7 @@ impl World {
         self.human_players(dt);
         self.physics.step_with_events(&self.rollers, &());
         for r in &mut self.robots { r.stall(&self.physics, &self.pieces); }
+        for r in &mut self.robots { r.suction(&mut self.physics, &self.rollers, &self.pieces); }
         self.time += dt;
         self.judge();
     }

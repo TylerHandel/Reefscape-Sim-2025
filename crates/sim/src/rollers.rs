@@ -19,13 +19,13 @@ use rapier3d::math::Vector;
 /// (m/s, turning right-handed about the axis), its tread's give (m) and spring (N/m). A belt: the
 /// way its surface moves (local, unit) instead of an axis.
 #[derive(Debug, Clone, Copy)]
-pub struct Roller { pub axis: Vector, pub center: Vector, pub radius: f32, pub belt: Option<Vector>, pub speed: f32, pub give: f32, pub k: f32, pub press: Vector, pub travel: f32, pub grip: f32 }
+pub struct Roller { pub axis: Vector, pub center: Vector, pub radius: f32, pub belt: Option<Vector>, pub speed: f32, pub give: f32, pub k: f32, pub press: Vector, pub travel: f32, pub grip: f32, pub suction: bool }
 
 impl Roller {
     /// a roller of radius r turning about `axis` through `center` (its link's frame)
-    pub fn about(axis: Vector, center: Vector, r: f32, give: f32, k: f32) -> Self { Roller { axis: axis.normalize(), center, radius: r, belt: None, speed: 0.0, give, k, press: Vector::ZERO, travel: 0.015, grip: 1.4 } }
+    pub fn about(axis: Vector, center: Vector, r: f32, give: f32, k: f32) -> Self { Roller { axis: axis.normalize(), center, radius: r, belt: None, speed: 0.0, give, k, press: Vector::ZERO, travel: 0.015, grip: 1.4, suction: false } }
     /// a belt (or a plate of wheels) whose surface moves along `dir` (its link's frame)
-    pub fn belt(dir: Vector, give: f32, k: f32) -> Self { Roller { axis: Vector::X, center: Vector::ZERO, radius: 0.0, belt: Some(dir.normalize()), speed: 0.0, give, k, press: Vector::ZERO, travel: 0.015, grip: 1.4 } }
+    pub fn belt(dir: Vector, give: f32, k: f32) -> Self { Roller { axis: Vector::X, center: Vector::ZERO, radius: 0.0, belt: Some(dir.normalize()), speed: 0.0, give, k, press: Vector::ZERO, travel: 0.015, grip: 1.4, suction: false } }
 
     /// the way its tread gives when a piece presses on it (its link's frame: from the piece toward
     /// the roller): it rides on a slide that way, sprung (k), rigid every other way
@@ -34,9 +34,13 @@ impl Roller {
     pub fn travel(mut self, t: f32) -> Self { self.travel = t; self }
     /// its surface's friction (1.4, a grippy tread, unless set: a sprung plate is slicker)
     pub fn grip(mut self, g: f32) -> Self { self.grip = g; self }
+    /// a suction cup, not a roller: its surface doesn't move; run (speed over 0.5), a piece it's
+    /// against is held to it where it touches, as the vacuum holds it, until it's switched off
+    pub fn suction(mut self) -> Self { self.suction = true; self }
 
     /// its surface's velocity at world point p (relative to its own body), world frame
     pub fn surface(&self, col: &Collider, p: Vector) -> Vector {
+        if self.suction { return Vector::ZERO; }
         let pose = col.position();
         if let Some(d) = self.belt { return pose.rotation * d * self.speed; }
         let axis = pose.rotation * self.axis;

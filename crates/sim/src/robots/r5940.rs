@@ -20,7 +20,7 @@ use rapier3d::prelude::*;
 use rapier3d::math::{Pose, Rotation, Vector};
 
 use crate::drive::DriveCfg;
-use crate::field::{reef, IN};
+use crate::field::reef;
 use crate::pieces::{Kind, CORAL_OR};
 use crate::robot::{Brain, Build, Io, Joint, JointKind, Parent, Zone};
 use crate::rollers::Roller;
@@ -269,7 +269,7 @@ pub fn build() -> Build {
     // mouth, ALGAE in)
     {
         let (hx, hy) = (HELD[0], HELD[1]);
-        let mouth = hy + 0.15;
+        let _mouth = hy + 0.15;
         // (the wheel sprung up into the CORAL: it rides 4 mm proud of the tray's floor through its
         // slot, so a CORAL's end coming back climbs onto it, and squeezes it against the plate)
         for (x, k) in [(0.392f32, 2500.0f32), (0.444, 2500.0)] {
