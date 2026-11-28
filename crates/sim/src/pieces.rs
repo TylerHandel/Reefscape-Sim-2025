@@ -25,28 +25,37 @@ pub enum Kind { Coral, Algae }
 #[derive(Debug, Clone, Copy)]
 pub struct Piece { pub kind: Kind, pub body: RigidBodyHandle }
 
-fn groups() -> InteractionGroups { InteractionGroups::new(group::PIECE, Group::ALL, InteractionTestMode::And) }
+fn groups() -> InteractionGroups { InteractionGroups::new(group::PIECE, Group::ALL - group::BORE, InteractionTestMode::And) }
 
-/// A CORAL at pose p (its axis along its local x)
+/// A CORAL at pose p (its axis along its local x): its outside a solid cylinder (what robots, the
+/// field and other pieces meet: a mechanism can't end up inside its bore), and its wall round the
+/// bore as 12 segments, which only the REEF's BRANCHES meet, so a BRANCH really goes inside it
 pub fn coral(physics: &mut PhysicsWorld, p: Pose) -> RigidBodyHandle {
     let body = physics.insert_body(RigidBodyBuilder::dynamic().pose(p).linear_damping(0.05).angular_damping(0.2).ccd_enabled(true).can_sleep(true));
+    physics.insert_collider(
+        ColliderBuilder::round_cylinder(CORAL_LEN / 2.0 - 0.003, CORAL_OR - 0.003, 0.003)
+            .rotation(Vector::new(0.0, 0.0, std::f32::consts::FRAC_PI_2))
+            .mass(CORAL_MASS)
+            .friction(0.45)
+            .restitution(0.15)
+            .collision_groups(InteractionGroups::new(group::CORAL, group::not_branches(), InteractionTestMode::And)),
+        Some(body),
+    );
     let mid = (CORAL_OR + CORAL_IR) / 2.0;
     let t = CORAL_OR - CORAL_IR;
     let w = std::f32::consts::TAU * mid / SEGMENTS as f32 * 0.55;
-    let m = CORAL_MASS / SEGMENTS as f32;
     for k in 0..SEGMENTS {
         let a = k as f32 / SEGMENTS as f32 * std::f32::consts::TAU;
         // (each a slab of the wall: along the axis, round it, through it)
         let at = Vector::new(0.0, a.cos() * mid, a.sin() * mid);
         let rot = Rotation::from_rotation_x(a);
         physics.insert_collider(
-            ColliderBuilder::round_cuboid(CORAL_LEN / 2.0 - 0.002, t / 2.0 - 0.0015, w - 0.0015, 0.0015)
+            ColliderBuilder::cuboid(CORAL_LEN / 2.0, t / 2.0, w)
                 .position(Pose::from_parts(at, rot))
-                .mass(m)
-                .friction(0.45)
-                .restitution(0.15)
-                .collision_groups(groups())
-                .active_events(ActiveEvents::empty()),
+                .density(0.0)
+                .friction(0.4)
+                .restitution(0.1)
+                .collision_groups(InteractionGroups::new(group::BORE, group::REEF, InteractionTestMode::And)),
             Some(body),
         );
     }

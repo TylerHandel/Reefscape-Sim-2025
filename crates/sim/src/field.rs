@@ -25,8 +25,12 @@ pub mod group {
     use rapier3d::prelude::Group;
     /// the field's structure
     pub const FIELD: Group = Group::GROUP_1;
-    /// CORAL and ALGAE
+    /// ALGAE
     pub const PIECE: Group = Group::GROUP_2;
+    /// a CORAL's outside (solid: what robots, the field and other pieces meet)
+    pub const CORAL: Group = Group::GROUP_7;
+    /// a CORAL's wall round its bore (what a BRANCH meets, going inside it)
+    pub const BORE: Group = Group::GROUP_8;
     /// a robot's frame, bumpers and wheels
     pub const CHASSIS: Group = Group::GROUP_3;
     /// a robot's mechanisms: they meet the pieces only (and a few field parts robots really hold:
@@ -34,8 +38,11 @@ pub mod group {
     pub const MECH: Group = Group::GROUP_4;
     /// the CAGES (a climber meets them)
     pub const CAGE: Group = Group::GROUP_5;
-    /// the BRANCHES and the trough (the pieces meet them; a robot's frame doesn't reach them)
+    /// the REEF's pipes and BRANCHES (a CORAL's bore and the ALGAE meet them; a robot's frame
+    /// doesn't reach them)
     pub const REEF: Group = Group::GROUP_6;
+    /// everything but the BRANCHES (what a CORAL's outside meets)
+    pub fn not_branches() -> Group { Group::ALL - REEF - BORE }
 }
 
 /// The REEF (2025 manual 5.3, WPILib tags 17-22 / 6-11)
@@ -176,7 +183,7 @@ fn bx(c: Vector, h: Vector, rot: Rotation, groups: Group) -> ColliderBuilder {
         .position(Pose::from_parts(c, rot))
         .friction(0.6)
         .restitution(0.2)
-        .collision_groups(InteractionGroups::new(groups, Group::ALL, InteractionTestMode::And))
+        .collision_groups(InteractionGroups::new(groups, Group::ALL - group::BORE, InteractionTestMode::And))
 }
 
 /// a capsule from a to b
@@ -294,7 +301,7 @@ impl Field {
                 let m = net_mid + Vector::new(side * half / 2.0, rise / 2.0, 0.0);
                 let r = Rotation::from_rotation_z(side * ang);
                 add(ColliderBuilder::cuboid(half.hypot(rise) / 2.0, 0.01, barge::NET_LEN / 2.0).position(Pose::from_parts(m, r)).friction(0.9).restitution(0.05)
-                    .collision_groups(InteractionGroups::new(group::FIELD, Group::ALL, InteractionTestMode::And)), physics);
+                    .collision_groups(InteractionGroups::new(group::FIELD, Group::ALL - group::BORE, InteractionTestMode::And)), physics);
             }
             for e in [-1.0f32, 1.0] {
                 add(bx(net_mid + Vector::new(0.0, rise / 2.0, e * barge::NET_LEN / 2.0), Vector::new(half, rise / 2.0 + 0.02, 0.01), none, group::FIELD).restitution(0.05), physics);
@@ -309,11 +316,11 @@ impl Field {
                 let hw = barge::CAGE_W / 2.0 - 0.017;
                 for (dx, dz) in [(-1.0f32, -1.0f32), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
                     physics.insert_collider(ColliderBuilder::capsule_y(barge::CAGE_H / 2.0 - 0.017, 0.0167).translation(Vector::new(dx * hw, 0.0, dz * hw)).density(7800.0 * 0.15)
-                        .collision_groups(InteractionGroups::new(group::CAGE, Group::ALL, InteractionTestMode::And)), Some(body));
+                        .collision_groups(InteractionGroups::new(group::CAGE, Group::ALL - group::BORE, InteractionTestMode::And)), Some(body));
                 }
                 for dy in [-1.0f32, 1.0] {
                     physics.insert_collider(ColliderBuilder::cuboid(barge::CAGE_W / 2.0, 0.005, barge::CAGE_W / 2.0).translation(Vector::Y * (dy * barge::CAGE_H / 2.0)).density(7800.0)
-                        .collision_groups(InteractionGroups::new(group::CAGE, Group::ALL, InteractionTestMode::And)), Some(body));
+                        .collision_groups(InteractionGroups::new(group::CAGE, Group::ALL - group::BORE, InteractionTestMode::And)), Some(body));
                 }
                 // (hung from the truss by its chain: a spherical joint at the chain's top, the chain a
                 // rope as long as it hangs)
@@ -365,8 +372,9 @@ pub fn reef_parts(c: Vector, alliance: Alliance) -> (Vec<Face>, Vec<Branch>) {
 }
 
 fn build_reef(physics: &mut PhysicsWorld, fixed: RigidBodyHandle, c: Vector, faces: &[Face], branches: &[Branch]) {
-    let fieldg = InteractionGroups::new(group::FIELD, Group::ALL, InteractionTestMode::And);
-    let reefg = InteractionGroups::new(group::REEF, group::PIECE | group::MECH, InteractionTestMode::And);
+    let fieldg = InteractionGroups::new(group::FIELD, Group::ALL - group::BORE, InteractionTestMode::And);
+    let reefg = InteractionGroups::new(group::REEF, group::PIECE | group::BORE | group::MECH, InteractionTestMode::And);
+    let troughg = InteractionGroups::new(group::FIELD, Group::ALL - group::BORE, InteractionTestMode::And);
     let hex = |r: f32, y0: f32, y1: f32| {
         let mut pts = Vec::new();
         for k in 0..6 {
@@ -391,8 +399,8 @@ fn build_reef(physics: &mut PhysicsWorld, fixed: RigidBodyHandle, c: Vector, fac
         let fm = f.mid - out * (reef::TROUGH_DEPTH / 2.0) + Vector::Y * (reef::TROUGH_EDGE - 0.08);
         let face_w = 2.0 * reef::APOTHEM * std::f32::consts::FRAC_PI_6.tan();
         let rot = Rotation::from_rotation_y(yaw);
-        physics.insert_collider(ColliderBuilder::cuboid(fl / 2.0, 0.01, face_w / 2.0 - 0.02).position(Pose::from_parts(fm, rot * Rotation::from_rotation_z(-tilt))).friction(0.5).restitution(0.05).collision_groups(reefg), Some(fixed));
-        physics.insert_collider(ColliderBuilder::cuboid(0.01, 0.04, face_w / 2.0 - 0.02).position(Pose::from_parts(f.mid - out * 0.01 + Vector::Y * (reef::TROUGH_EDGE - 0.04), rot)).friction(0.5).collision_groups(reefg), Some(fixed));
+        physics.insert_collider(ColliderBuilder::cuboid(fl / 2.0, 0.01, face_w / 2.0 - 0.02).position(Pose::from_parts(fm, rot * Rotation::from_rotation_z(-tilt))).friction(0.5).restitution(0.05).collision_groups(troughg), Some(fixed));
+        physics.insert_collider(ColliderBuilder::cuboid(0.01, 0.04, face_w / 2.0 - 0.02).position(Pose::from_parts(f.mid - out * 0.01 + Vector::Y * (reef::TROUGH_EDGE - 0.04), rot)).friction(0.5).collision_groups(troughg), Some(fixed));
         let _ = along;
     }
     // the pipes and BRANCHES (steel; a CORAL slides on them)

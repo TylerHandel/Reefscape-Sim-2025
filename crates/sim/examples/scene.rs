@@ -27,6 +27,23 @@ fn main() {
             let js: Vec<String> = r.joints.iter().map(|j| format!("{}={:.2}", j.name, j.q)).collect();
             let lp = w.physics.bodies[w.pieces.last().unwrap().body].translation();
             let lw = r.link_poses(r.pose(&w.physics))[2].inverse() * lp;
+            if std::env::var("CONTACTS").is_ok() {
+                let pb = &w.physics.bodies[w.pieces.last().unwrap().body];
+                for &c in pb.colliders() {
+                    for pair in w.physics.narrow_phase.contact_pairs_with(c) {
+                        if !pair.has_any_active_contact() { continue }
+                        let other = if pair.collider1 == c { pair.collider2 } else { pair.collider1 };
+                        let oc = &w.physics.colliders[other];
+                        let roller = r.rollers.iter().any(|x| x.collider == other);
+                        let depth: f32 = pair.manifolds().iter().flat_map(|m| m.points.iter().map(|p| p.dist)).fold(0.0, f32::min);
+                        let wl = r.link_poses(r.pose(&w.physics))[2];
+                        let n = pair.manifolds().first().map(|m| wl.rotation.inverse() * m.data.normal * if pair.collider1 == c { 1.0 } else { -1.0 }).unwrap_or_default();
+                        let lp = wl.inverse() * oc.translation();
+                        let pts: Vec<String> = pair.manifolds().iter().flat_map(|m| m.points.iter().map(|q| { let wp = if pair.collider1 == c { pb.position() * q.local_p1 } else { pb.position() * q.local_p2 }; let l = wl.inverse() * wp; format!("({:.3},{:.3},{:.3})", l.x, l.y, l.z) })).collect();
+                        println!("     touching {:?} roller={} wrist-local ({:.2},{:.3},{:.2}) depth {:.4} normal(piece->other, wrist) ({:.2},{:.2},{:.2}) at {}", other.into_raw_parts().0, roller, lp.x, lp.y, lp.z, depth, n.x, n.y, n.z, pts.join(" "));
+                    }
+                }
+            }
             println!("   last piece ({:.2},{:.2},{:.2}) wrist-local ({:.2},{:.2},{:.2})", lp.x, lp.y, lp.z, lw.x, lw.y, lw.z);
             println!("t {:.1} at ({:.2},{:.2}) {} holding {:?} zones {:?} score {} pieces {}", w.time, p.x, p.z, js.join(" "), r.brain.holding(), r.seen.iter().map(|z| z.len()).collect::<Vec<_>>(), w.score.blue, w.pieces.len());
         }

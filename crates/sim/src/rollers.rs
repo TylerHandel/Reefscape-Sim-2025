@@ -4,10 +4,9 @@
 //! holds it, stalled) exactly as far as friction and the normal force allow. Nothing is moved by
 //! code: a roller that isn't pressing on a piece doesn't move it.
 //!
-//! Their tread is compliant: a piece can press into it by `give` before it's as hard as the roller's
-//! core (the hook lets the contact sink that far), and inside that the tread pushes back as a spring
-//! (world.rs puts that force on the piece each step). So a piece squeezed between two rollers is
-//! gripped, as by real compliant wheels, instead of being shot out by two rigid surfaces.
+//! Their tread is compliant: a roller rides on its own light body held to its mechanism by a soft
+//! joint (robot.rs), its spring `k`, so a piece squeezed between two rollers is gripped, as by real
+//! compliant wheels, instead of being shot out by two rigid surfaces.
 
 use std::collections::HashMap;
 use std::sync::RwLock;
@@ -57,18 +56,15 @@ impl PhysicsHooks for Rollers {
         let (r1, r2) = (map.get(&ctx.collider1).copied(), map.get(&ctx.collider2).copied());
         if r1.is_none() && r2.is_none() { return }
         let (c1, c2) = (&ctx.colliders[ctx.collider1], &ctx.colliders[ctx.collider2]);
-        let give = r1.map(|r| r.give).unwrap_or(0.0) + r2.map(|r| r.give).unwrap_or(0.0);
         let Some(m) = ctx.rigid_mut() else { return };
         let n = *m.normal;
         for sc in m.solver_contacts.iter_mut() {
-            // (the anchors are world points while the hook runs; the tangent velocity is body 2's
-            // surface relative to body 1's)
+            // (the anchors are world points while the hook runs; the tangent velocity is body 1's
+            // surface relative to body 2's: examples/belt.rs)
             let mut v = Vector::ZERO;
-            if let Some(r) = r1 { v -= r.surface(c1, sc.anchor1); }
-            if let Some(r) = r2 { v += r.surface(c2, sc.anchor2); }
+            if let Some(r) = r1 { v += r.surface(c1, sc.anchor1); }
+            if let Some(r) = r2 { v -= r.surface(c2, sc.anchor2); }
             sc.tangent_velocity = v - n * v.dot(n);
-            // (the tread gives: the core is only met past the give)
-            sc.dist += give;
         }
     }
 }

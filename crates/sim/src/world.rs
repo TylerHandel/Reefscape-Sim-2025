@@ -136,36 +136,10 @@ impl World {
         }
         for p in &self.pieces { self.physics.bodies[p.body].reset_forces(false); }
         for r in &mut self.robots { r.pre_step(&mut self.physics, &self.rollers, dt); }
-        self.tread_springs();
         self.human_players(dt);
         self.physics.step_with_events(&self.rollers, &());
         self.time += dt;
         self.judge();
-    }
-
-    /// The rollers' treads push back on what's pressed into them (rollers.rs): each contact between
-    /// a roller and a piece, k times how far the piece is into the tread, on the piece
-    fn tread_springs(&mut self) {
-        let mut pushes: Vec<(RigidBodyHandle, Vector)> = Vec::new();
-        for r in &self.robots {
-            for rp in &r.rollers {
-                let Some(roller) = self.rollers.get(rp.collider) else { continue };
-                for pair in self.physics.narrow_phase.contact_pairs_with(rp.collider) {
-                    let rapier3d::geometry::PairContacts::Rigid(rc) = &pair.contacts else { continue };
-                    let (other, sign) = if pair.collider1 == rp.collider { (pair.collider2, 1.0f32) } else { (pair.collider1, -1.0) };
-                    let Some(ob) = self.physics.colliders.get(other).and_then(|c| c.parent()) else { continue };
-                    if !self.physics.bodies[ob].is_dynamic() { continue }
-                    for m in &rc.manifolds {
-                        let n = m.data.normal;
-                        let depth: f32 = m.points.iter().map(|p| (-p.dist).max(0.0)).fold(0.0, f32::max);
-                        if depth <= 0.0 { continue }
-                        // (the normal points from collider 1 to 2; the tread pushes the other away)
-                        pushes.push((ob, n * (sign * roller.k * depth.min(roller.give * 1.5))));
-                    }
-                }
-            }
-        }
-        for (b, f) in pushes { self.physics.bodies[b].add_force(f, true); }
     }
 
     /// The human players: each drops a CORAL into their chute when one of their robots wants one

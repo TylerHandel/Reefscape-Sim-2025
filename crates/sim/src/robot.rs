@@ -180,6 +180,8 @@ pub struct Robot {
     /// the colliders of each link (for drawing)
     pub link_colliders: Vec<Vec<ColliderHandle>>,
     pub chassis_colliders: Vec<ColliderHandle>,
+    /// the compliant rollers' own bodies
+    pub wheel_bodies: Vec<RigidBodyHandle>,
     /// the wheels' contact points (robot frame)
     pub wheels: Vec<[f64; 2]>,
 }
@@ -189,7 +191,7 @@ impl Robot {
         let (hl, hw) = (b.frame[0] / 2.0, b.frame[1] / 2.0);
         let pose = Pose::from_parts(at + Vector::Y * 0.004, Rotation::from_rotation_y(yaw));
         let body = physics.insert_body(RigidBodyBuilder::dynamic().pose(pose).linear_damping(0.0).angular_damping(0.5).can_sleep(false));
-        let chassis_g = InteractionGroups::new(group::CHASSIS, group::FIELD | group::PIECE | group::CHASSIS | group::CAGE, InteractionTestMode::And);
+        let chassis_g = InteractionGroups::new(group::CHASSIS, group::FIELD | group::PIECE | group::CORAL | group::CHASSIS | group::CAGE, InteractionTestMode::And);
         let mut chassis_colliders = Vec::new();
         // the frame: a box from just off the carpet to the frame rails' tops (its mass the robot's,
         // low, where the battery and drive are)
@@ -228,9 +230,10 @@ impl Robot {
             let lb = physics.insert_body(RigidBodyBuilder::kinematic_position_based().pose(p));
             links.push(Link { body: lb, joint: i });
         }
-        let mech_g = InteractionGroups::new(group::MECH, group::PIECE | group::CAGE | group::REEF, InteractionTestMode::And);
+        let mech_g = InteractionGroups::new(group::MECH, group::PIECE | group::CORAL | group::CAGE | group::REEF, InteractionTestMode::And);
         let mut rollers_v = Vec::new();
         let mut link_colliders = vec![Vec::new(); links.len()];
+        let mut wheel_bodies = Vec::new();
         for (on, cb, roller) in b.parts {
             let mut cb = cb.collision_groups(mech_g);
             // (rollers: grippy treads, their grip what counts against whatever they touch)
@@ -246,7 +249,23 @@ impl Robot {
                 if let Some(d) = r.belt { r.belt = Some((inv.rotation * d).normalize()); }
                 (g, r)
             });
-            let h = physics.insert_collider(cb.density(if on == Parent::Chassis { 0.0 } else { 1.0 }), Some(target));
+            // a roller with a compliant tread rides on its own light body, held to its link by a
+            // soft joint (k: its spring, N/m): squeezed against a piece, it gives and presses back as
+            // the tread would, and the solver sees that press, so its grip is real friction
+            let compliant = roller.as_ref().is_some_and(|(_, r)| r.k > 0.0) && on != Parent::Chassis;
+            let h = if compliant {
+                let (_, r) = roller.as_ref().unwrap();
+                let m = 0.12f32;
+                let lp = match on { Parent::Link(k) => poses[k], Parent::Chassis => pose };
+                let wb = physics.insert_body(RigidBodyBuilder::dynamic().pose(lp).gravity_scale(0.0).can_sleep(false).linear_damping(1.0).angular_damping(1.0));
+                let hz = (r.k / m).sqrt() / std::f32::consts::TAU;
+                let j = FixedJointBuilder::new().softness(SpringCoefficients { natural_frequency: hz, damping_ratio: 1.0 });
+                physics.impulse_joints.insert(target, wb, j, true);
+                wheel_bodies.push(wb);
+                physics.insert_collider(cb.mass(m), Some(wb))
+            } else {
+                physics.insert_collider(cb.density(if on == Parent::Chassis { 0.0 } else { 1.0 }), Some(target))
+            };
             match on { Parent::Link(k) => link_colliders[k].push(h), Parent::Chassis => chassis_colliders.push(h) }
             if let Some((g, r)) = roller {
                 rollers.set(h, r);
@@ -259,7 +278,7 @@ impl Robot {
         Robot {
             team: b.team, name: b.name, alliance, body, half_l: hl, half_w: hw, swerve, max_speed: b.max_speed, max_omega: b.max_omega,
             joints, links, rollers: rollers_v, zones: b.zones, seen: vec![Vec::new(); n], speeds: Vec::new(), brain: b.brain,
-            cmd: Command::default(), enabled: false, near_station: false, link_colliders, chassis_colliders, wheels,
+            cmd: Command::default(), enabled: false, near_station: false, link_colliders, chassis_colliders, wheel_bodies, wheels,
         }
     }
 
