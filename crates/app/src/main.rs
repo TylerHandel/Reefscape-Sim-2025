@@ -25,13 +25,22 @@ fn main() {
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window { title: "REEFSCAPE sim".into(), resolution: (1600u32, 900u32).into(), ..default() }),
         ..default()
-    }))
+    }).set(AssetPlugin { file_path: assets_dir(), ..default() }))
     .insert_resource(Sim(w))
     .insert_resource(You(0))
     .insert_resource(ClearColor(Color::srgb(0.05, 0.05, 0.07)))
     .add_plugins((view::ViewPlugin, cam::CamPlugin, controls::ControlsPlugin, hud::HudPlugin, shot::ShotPlugin))
     .add_systems(Update, step);
     app.run();
+}
+
+/// where the assets are: beside the executable (an installed build), or the workspace's (a dev build)
+pub fn assets_dir() -> String {
+    let exe = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let mut tries = Vec::new();
+    if let Some(d) = &exe { tries.push(d.join("assets")); tries.push(d.join("../../assets")); }
+    tries.push(std::path::PathBuf::from("assets"));
+    tries.into_iter().find(|p| p.is_dir()).and_then(|p| p.canonicalize().ok()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "assets".into())
 }
 
 /// The physics runs at its fixed rate: as many steps as the frame's time covers (at most 8 a frame,

@@ -25,6 +25,10 @@ pub struct ColliderView(pub ColliderHandle);
 /// a drawn piece: it follows its body
 #[derive(Component)]
 pub struct PieceView(pub usize);
+/// a part of a robot drawn from its team's CAD (its chassis, or one of its links): it follows that
+/// body
+#[derive(Component)]
+pub struct PartView { pub robot: usize, pub link: Option<usize> }
 
 #[derive(Resource)]
 struct Looks { coral: (Handle<Mesh>, Handle<StandardMaterial>), algae: (Handle<Mesh>, Handle<StandardMaterial>), made: usize }
@@ -51,7 +55,7 @@ fn mat(mats: &mut Assets<StandardMaterial>, c: Color, rough: f32, metal: f32) ->
     mats.add(StandardMaterial { base_color: c, perceptual_roughness: rough, metallic: metal, ..default() })
 }
 
-fn spawn(mut commands: Commands, sim: Res<Sim>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
+fn spawn(mut commands: Commands, sim: Res<Sim>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, assets: Res<AssetServer>) {
     let w = &sim.0;
     commands.insert_resource(GlobalAmbientLight { brightness: 500.0, ..default() });
     commands.spawn((
@@ -92,8 +96,22 @@ fn spawn(mut commands: Commands, sim: Res<Sim>, mut meshes: ResMut<Assets<Mesh>>
     let roller = mat(&mut mats, Color::srgb(0.95, 0.45, 0.1), 0.6, 0.0);
     let blue = mat(&mut mats, Color::srgb(0.12, 0.3, 0.85), 0.9, 0.0);
     let red = mat(&mut mats, Color::srgb(0.85, 0.15, 0.15), 0.9, 0.0);
-    for r in &w.robots {
+    let show_colliders = std::env::var("REEF_COLLIDERS").is_ok();
+    for (ri, r) in w.robots.iter().enumerate() {
+        // (from its team's CAD, where there's a model of it: assets/robots/<team>/<part>.glb, made by
+        // tools/cadimport.py; its bumpers still drawn from their colliders, in its alliance's color)
+        let dir = std::path::Path::new(&crate::assets_dir()).join("robots").join(r.team);
+        let modeled = dir.join("chassis.glb").is_file();
+        if modeled {
+            commands.spawn((bevy::world_serialization::WorldAssetRoot(assets.load(format!("robots/{}/chassis.glb#Scene0", r.team))), Transform::default(), PartView { robot: ri, link: None }));
+            for (k, j) in r.joints.iter().enumerate() {
+                if dir.join(format!("{}.glb", j.name)).is_file() {
+                    commands.spawn((bevy::world_serialization::WorldAssetRoot(assets.load(format!("robots/{}/{}.glb#Scene0", r.team, j.name))), Transform::default(), PartView { robot: ri, link: Some(k) }));
+                }
+            }
+        }
         for (k, &h) in r.chassis_colliders.iter().enumerate() {
+            if modeled && !show_colliders && !(1..=4).contains(&k) { continue }
             let c = &w.physics.colliders[h];
             if c.shape().as_ball().is_some() { continue }
             let Some(mesh) = collider_mesh(c.shape().as_typed_shape()) else { continue };
@@ -101,6 +119,7 @@ fn spawn(mut commands: Commands, sim: Res<Sim>, mut meshes: ResMut<Assets<Mesh>>
             commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(m), Transform::default(), ColliderView(h)));
         }
         for cs in &r.link_colliders {
+            if modeled && !show_colliders { continue }
             for &h in cs {
                 let c = &w.physics.colliders[h];
                 let Some(mesh) = collider_mesh(c.shape().as_typed_shape()) else { continue };
@@ -131,8 +150,15 @@ fn spawn_new_pieces(mut commands: Commands, sim: Res<Sim>, mut looks: ResMut<Loo
     }
 }
 
-fn sync(sim: Res<Sim>, mut cols: Query<(&ColliderView, &mut Transform), Without<PieceView>>, mut pieces: Query<(&PieceView, &mut Transform), Without<ColliderView>>) {
+fn sync(sim: Res<Sim>, mut cols: Query<(&ColliderView, &mut Transform), (Without<PieceView>, Without<PartView>)>, mut pieces: Query<(&PieceView, &mut Transform), (Without<ColliderView>, Without<PartView>)>, mut parts: Query<(&PartView, &mut Transform), (Without<ColliderView>, Without<PieceView>)>) {
     let w = &sim.0;
+    for (v, mut t) in &mut parts {
+        let Some(r) = w.robots.get(v.robot) else { continue };
+        let body = match v.link { None => r.body, Some(k) => r.links[k].body };
+        let p = w.physics.bodies[body].position();
+        t.translation = p.translation;
+        t.rotation = p.rotation;
+    }
     for (v, mut t) in &mut cols {
         let Some(c) = w.physics.colliders.get(v.0) else { continue };
         let p = c.position();
