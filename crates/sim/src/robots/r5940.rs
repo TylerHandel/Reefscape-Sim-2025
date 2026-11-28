@@ -31,7 +31,7 @@ const HALF: f32 = 0.375;
 const INTAKE_PIVOT: [f32; 2] = [0.31, 0.311];
 /// the end effector's pivot with the elevator all the way down (robot frame); each stage's travel
 const PIVOT: [f32; 2] = [-0.19, 0.248];
-const STAGE: f32 = 0.76;
+const STAGE: f32 = 0.85;
 /// a held CORAL's middle in the end effector's frame (x out along its arm, y square to it; the
 /// CORAL lies along y, its mouth end +y)
 const HELD: [f32; 2] = [0.316, -0.08];
@@ -61,17 +61,23 @@ fn held_at(q: f32) -> (f32, f32) {
 fn lift(q: f32, y: f32) -> f32 { (y - held_at(q).1).clamp(0.0, 2.0 * STAGE) }
 
 /// The end effector's angle for a level, and where (robot frame) a CORAL's middle wants to be over
-/// that level's BRANCH, its bumpers on the REEF's face: L4 straight down over the post's top, L2/L3
-/// over the tip and slanted down toward it, L1 above the trough
+/// that level's BRANCH, its bumpers on the REEF's face. Its arm straight back hangs a held CORAL
+/// straight down right over the BRANCHES' tips: L4's post goes up into it. There's no room above
+/// L2's and L3's tips for a CORAL hanging straight (the next BRANCH is right over them): the arm
+/// tips up, slanting the CORAL down toward the tip, which goes in its mouth. L1: over the trough.
 fn level_aim(l: u8) -> (f32, f32, f32) {
     let d = std::f32::consts::PI / 180.0;
     let tip = -(HALF + crate::robot::BUMPER_T + 0.051);
     match l {
         4 => (180.0 * d, tip, reef::L4_TOP + 0.15 + 0.03),
-        1 => (120.0 * d, tip + 0.12, 0.70),
+        1 => (180.0 * d, tip + 0.05, 0.62),
         _ => {
-            let h = if l == 2 { 31.875 * IN } else { 47.625 * IN };
-            (150.0 * d, tip + 0.11 * (35.0 * d).cos(), h + 0.11 * (35.0 * d).sin() + 0.04)
+            // (as steep as lets its pivot, where it is, reach out over the tip: the CORAL's axis
+            // through the tip, the tip 13 cm up inside its mouth)
+            let h = if l == 2 { reef::L2_TIP } else { reef::L3_TIP };
+            let q = 165.0 * d;
+            let a = (-q.sin(), q.cos());
+            (q, tip - 0.13 * a.0, h - 0.13 * a.1)
         }
     }
 }
@@ -104,7 +110,7 @@ impl Brain for Taiyaki {
         if c.score { self.eject = 0.35; }
         if self.eject > 0.0 {
             self.eject -= io.dt;
-            ee_w = 4.0;
+            ee_w = 3.0;
         } else if self.clear > 0.0 {
             // (jammed: as their code does, everything runs backward a moment, spitting it back out
             // the intake to be taken again)
@@ -117,9 +123,9 @@ impl Brain for Taiyaki {
             // it's in the end effector)
             if c.intake && !c.algae_mode { self.pose = Pose5940::Intake; intake_w = 4.0; }
             index_w = 3.0;
-            ee_w = -3.0;
+            ee_w = -1.2;
         } else if self.coral {
-            ee_w = -0.3;
+            ee_w = -1.0;
         }
         // (a CORAL in the indexer that hasn't reached the end effector in a second and a half is
         // jammed)
@@ -136,6 +142,8 @@ impl Brain for Taiyaki {
         let now = io.q("stage") + io.q("carriage");
         let p = if h > now + 0.15 { io.q("pivot") } else { p };
         let h = if h < now - 0.05 && (io.q("pivot") - p).abs() > 0.3 { now } else { h };
+        // (carrying a CORAL, the pivot swings it gently: flung, it would pull out past the wheel)
+        io.joint("pivot").slow = if self.coral { 0.45 } else { 1.0 };
         io.go("intake", i);
         io.go("stage", h / 2.0);
         io.go("carriage", h / 2.0);
@@ -268,16 +276,27 @@ pub fn build() -> Build {
             let c = Vector::new(x, -0.045, 0.0);
             parts.push((Parent::Link(3), cyl_z(0.045, 0.025, c), Some(("ee", roll(-Vector::Z, c, 0.025, k).press(Vector::X).travel(0.012)))));
         }
-        // (the plate: along the CORAL's far side, open at the mouth (a CORAL's rim would catch on a
-        // close edge), closing to a light squeeze at the inner end, bent away at the mouth)
-        let (open, shut) = (0.018f32, -0.002f32);
-        let (y0, y1) = (hy - 0.156, mouth);
-        let (x0, x1) = (hx - CORAL_OR - shut, hx - CORAL_OR - open);
-        let tilt = (x1 - x0).atan2(y1 - y0);
-        let len = ((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt();
-        parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.006, len / 2.0, 0.05).position(Pose::from_parts(Vector::new((x0 + x1) / 2.0 - 0.006, (y0 + y1) / 2.0, 0.0), Rotation::from_rotation_z(-tilt))).friction(0.2), None));
+        // (the far side: in the CAD a plate. Modeled as a belt run with the wheel (a heuristic: one
+        // wheel against a plate grips a CORAL by friction the wheel's motor works against, which
+        // this gives without the drag of a plate a CORAL comes in along). Sprung, resting 3 mm into
+        // a CORAL's way, pushed back by one coming in; bent away at the mouth)
+        let px = hx - CORAL_OR + 0.003;
+        let (y0, y1) = (hy - 0.156, 0.0);
+        let plate = Roller::belt(Vector::Y, 0.0, 4000.0).press(-Vector::X).travel(0.03).grip(1.0);
+        parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.006, (y1 - y0) / 2.0, 0.05).translation(Vector::new(px - 0.006, (y0 + y1) / 2.0, 0.0)), Some(("ee", plate))));
         let fl = 0.6f32;
-        parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.006, 0.035, 0.05).position(Pose::from_parts(Vector::new(x1 - 0.006 - 0.035 * fl.sin(), mouth + 0.035 * fl.cos(), 0.0), Rotation::from_rotation_z(fl))).friction(0.2), None));
+        parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.006, 0.04, 0.05).position(Pose::from_parts(Vector::new(px - 0.006 - 0.04 * fl.sin(), y1 + 0.04 * fl.cos(), 0.0), Rotation::from_rotation_z(fl))), Some(("ee", plate))));
+        // (side guides at its inner end only, where a CORAL is already straight, flared where it
+        // comes in: they keep it from twisting as the arm swings)
+        for s in [1.0f32, -1.0] {
+            let (ya, yb) = (hy - 0.156, hy - 0.04);
+            parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.05, (yb - ya) / 2.0, 0.004).translation(Vector::new(hx + 0.01, (ya + yb) / 2.0, s * (CORAL_OR + 0.014))).friction(0.15), None));
+            let c = Vector::new(hx + 0.01, yb + 0.03 * fl.cos(), s * (CORAL_OR + 0.014 + 0.03 * fl.sin()));
+            parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.05, 0.03, 0.004).position(Pose::from_parts(c, Rotation::from_rotation_x(s * fl))).friction(0.15), None));
+        }
+        // (the hood's floor on the wheel's side, along the CORAL's inner part: at the handoff it lies
+        // just under the tray's floor, through its slot; lifted, the CORAL rests on it and the wheel)
+        parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.006, 0.07, 0.04).translation(Vector::new(hx + CORAL_OR + 0.002 + 0.006, hy - 0.156 + 0.07, 0.0)).friction(0.3), None));
         // (the stop at its inner end)
         parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.07, 0.006, 0.05).translation(Vector::new(hx + 0.02, hy - 0.156, 0.0)), None));
         for s in [1.0f32, -1.0] {

@@ -254,8 +254,8 @@ impl Robot {
             // (rollers: grippy treads, their grip what counts against whatever they touch)
             // (a roller on a mechanism rides on its own sprung body: like the mechanism it's on (which
             // moves regardless of the field), it meets only the pieces)
-            if roller.is_some() {
-                cb = cb.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS).friction(1.4).friction_combine_rule(CoefficientCombineRule::Max);
+            if let Some((_, r)) = &roller {
+                cb = cb.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS).friction(r.grip).friction_combine_rule(CoefficientCombineRule::Max);
                 cb = cb.collision_groups(InteractionGroups::new(group::MECH, group::PIECE | group::CORAL, InteractionTestMode::And));
             }
             let target = match on { Parent::Chassis => body, Parent::Link(k) => links[k].body };

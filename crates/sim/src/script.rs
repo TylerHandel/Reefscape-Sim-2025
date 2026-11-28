@@ -79,7 +79,10 @@ impl Script {
                     if self.phase == 3 {
                         c.score = t < self.t0 + 0.5;
                         // (then back off the REEF, as a driver does)
-                        if t > self.t0 + 0.6 { c.vx = -fwd.x * 0.8; c.vz = -fwd.z * 0.8; c.omega = 0.0; }
+                        // (away from it: back for one that scores out its front, forward for one that
+                        // scores out its back)
+                        let away = if r.brain.scores_back() { 1.0 } else { -1.0 };
+                        if t > self.t0 + 0.6 { c.vx = away * fwd.x * 0.8; c.vz = away * fwd.z * 0.8; c.omega = 0.0; }
                     }
                 }
             }

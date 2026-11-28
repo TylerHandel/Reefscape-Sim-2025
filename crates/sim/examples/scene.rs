@@ -104,6 +104,11 @@ fn main() {
                     println!("   nearest ALGAE wrist-local ({:.2},{:.2},{:.2})", q.x, q.y, q.z);
                 }
             }
+            if std::env::var("ALIGN").is_ok() {
+                let (vx, vz, om) = w.align(0, cam_right, true);
+                let f = *w.physics.bodies[r.body].rotation() * Vector::X;
+                println!("   align v ({:.2},{:.2}) omega {:.2} yaw {:.1} deg reef_gap {:.3} standoff {:.3}", vx, vz, om, (-f.z).atan2(f.x).to_degrees(), r.reef_gap, r.brain.standoff());
+            }
             if std::env::var("RF").is_ok() {
                 let rp = r.pose(&w.physics);
                 let pb = &w.physics.bodies[w.pieces.last().unwrap().body];

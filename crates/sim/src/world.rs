@@ -211,13 +211,10 @@ impl World {
         let want = if !r.brain.holding().0 { face.mid + out * back } else if (a < bb) == left { spots[0] } else { spots[1] };
         // (as the teams' auto-align does: the last half meter in only once the mechanism has got
         // where it's going, so nothing swings into the REEF)
-        let moving = r.joints.iter().any(|j| (j.q - j.target.clamp(j.lo, j.hi)).abs() > 0.04);
-        let want = if moving { want + out * 0.45 } else { want };
-        let d = Vector::new(want.x - p.x, 0.0, want.z - p.z);
-        let dist = d.length();
-        // (fast from afar, easing in: as fast as stops it there)
-        let speed = (2.0 * 5.0 * dist).sqrt().min(r.max_speed * 0.9).min(dist * 6.0);
-        let v = if dist > 1e-4 { d / dist * speed } else { Vector::ZERO };
+        // (a joint held where it is by something it's pressing on isn't moving: only one on its way)
+        let moving = r.joints.iter().any(|j| (j.q - j.target.clamp(j.lo, j.hi)).abs() > 0.04 && (j.q - j.prev).abs() > 1e-4);
+        // (nor while it's still turning to face it: a square robot turning near the REEF would catch
+        // a corner on it)
         let f = *b.rotation() * Vector::X;
         let yaw = (-f.z).atan2(f.x);
         // (its scoring end to the REEF: its front, or for a robot that scores out its back, its back)
@@ -225,7 +222,15 @@ impl World {
         let mut e = goal - yaw;
         while e > std::f32::consts::PI { e -= std::f32::consts::TAU; }
         while e < -std::f32::consts::PI { e += std::f32::consts::TAU; }
-        (v.x, v.z, (e * 7.0).clamp(-r.max_omega, r.max_omega))
+        let want = if moving || e.abs() > 0.4 { want + out * 0.45 } else { want };
+        let d = Vector::new(want.x - p.x, 0.0, want.z - p.z);
+        let dist = d.length();
+        // (fast from afar, easing in: as fast as stops it there)
+        let speed = (2.0 * 5.0 * dist).sqrt().min(r.max_speed * 0.9).min(dist * 6.0);
+        let v = if dist > 1e-4 { d / dist * speed } else { Vector::ZERO };
+        // (and close to it, it backs off before it turns)
+        let omega = if e.abs() > 0.4 && r.reef_gap < 0.3 { 0.0 } else { (e * 7.0).clamp(-r.max_omega, r.max_omega) };
+        (v.x, v.z, omega)
     }
 
     /// Each piece judged where it is: a CORAL on a BRANCH (the BRANCH inside its volume) or in a
