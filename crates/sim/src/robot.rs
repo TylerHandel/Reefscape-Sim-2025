@@ -47,22 +47,25 @@ pub struct Joint {
     pub q: f32,
     pub v: f32,
     pub target: f32,
+    /// how much of its speed (and its acceleration, squared) its code lets it use now (1: all)
+    pub slow: f32,
 }
 
 impl Joint {
     pub fn new(name: &'static str, kind: JointKind, parent: Parent, origin: Pose, lo: f32, hi: f32, vmax: f32, amax: f32, q0: f32) -> Self {
-        Joint { name, kind, parent, origin, lo, hi, vmax, amax, q: q0, v: 0.0, target: q0 }
+        Joint { name, kind, parent, origin, lo, hi, vmax, amax, q: q0, v: 0.0, target: q0, slow: 1.0 }
     }
     /// one step of its motion profile toward its target
     fn step(&mut self, dt: f32) {
         let goal = self.target.clamp(self.lo, self.hi);
         let err = goal - self.q;
         // (the speed that still stops at the goal, capped; reached with at most amax)
-        let stop = (2.0 * self.amax * err.abs()).sqrt() * err.signum();
-        let want = stop.clamp(-self.vmax, self.vmax);
-        self.v += (want - self.v).clamp(-self.amax * dt, self.amax * dt);
+        let (vmax, amax) = (self.vmax * self.slow, self.amax * self.slow * self.slow);
+        let stop = (2.0 * amax * err.abs()).sqrt() * err.signum();
+        let want = stop.clamp(-vmax, vmax);
+        self.v += (want - self.v).clamp(-amax * dt, amax * dt);
         let dq = self.v * dt;
-        if dq.abs() >= err.abs() && (want - self.v).abs() < self.amax * dt * 2.0 { self.q = goal; self.v = 0.0; } else { self.q += dq; }
+        if dq.abs() >= err.abs() && (want - self.v).abs() < amax * dt * 2.0 { self.q = goal; self.v = 0.0; } else { self.q += dq; }
         self.q = self.q.clamp(self.lo, self.hi);
     }
     /// its motion's transform at q

@@ -64,9 +64,14 @@ impl Script {
                     let (vx, vz, w_) = w.align(ri, cam_right, true);
                     c.vx = vx; c.vz = vz; c.omega = w_;
                     if self.phase == 1 && t > self.t0 + 0.3 { c.level = Some(level); self.phase = 2; }
-                    let settled = vx.hypot(vz) < 0.05 && w_.abs() < 0.05;
-                    if self.phase == 2 && settled && r.joints.iter().all(|j| (j.q - j.target.clamp(j.lo, j.hi)).abs() < 0.01) { self.phase = 3; self.t0 = t; }
-                    if self.phase == 3 { c.score = t < self.t0 + 0.5; }
+                    let settled = vx.hypot(vz) < 0.1 && w_.abs() < 0.1;
+                    if self.phase == 2 && settled && r.joints.iter().all(|j| (j.q - j.target.clamp(j.lo, j.hi)).abs() < 0.02) { self.phase = 3; self.t0 = t; }
+                    if self.phase == 2 && t > self.t0 + 3.0 { self.phase = 3; self.t0 = t; }
+                    if self.phase == 3 {
+                        c.score = t < self.t0 + 0.5;
+                        // (then back off the REEF, as a driver does)
+                        if t > self.t0 + 0.6 { c.vx = -fwd.x * 0.8; c.vz = -fwd.z * 0.8; c.omega = 0.0; }
+                    }
                 }
             }
             s if s.starts_with("algae") => {

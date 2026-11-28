@@ -10,6 +10,13 @@ fn main() {
     let angle: f32 = std::env::var("ANGLE").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
     let secs: f32 = std::env::var("SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(10.0);
     let mut w = World::new(vec![sim::robots::build(&robot)], vec![]);
+    // (NOALGAE=1: the REEF's ALGAE taken off first, as a partner would have)
+    if std::env::var("NOALGAE").is_ok() {
+        for (i, p) in w.pieces.iter().enumerate() {
+            let b = &mut w.physics.bodies[p.body];
+            if p.kind == sim::pieces::Kind::Algae && b.translation().y > 0.5 { b.set_translation(Vector::new(40.0 + i as f32, 0.3, 0.0), true); }
+        }
+    }
     let mut s = Script::new(&scene, angle);
     s.setup(&mut w, 0);
     w.start();
@@ -42,12 +49,26 @@ fn main() {
                         let n = pair.manifolds().first().map(|m| wl.rotation.inverse() * m.data.normal * if pair.collider1 == c { 1.0 } else { -1.0 }).unwrap_or_default();
                         let lp = wl.inverse() * oc.translation();
                         let pts: Vec<String> = pair.manifolds().iter().flat_map(|m| m.points.iter().map(|q| { let wp = if pair.collider1 == c { pb.position() * q.local_p1 } else { pb.position() * q.local_p2 }; let l = wl.inverse() * wp; format!("({:.3},{:.3},{:.3})", l.x, l.y, l.z) })).collect();
+                        if !roller && other.into_raw_parts().0 < 350 { let t = oc.translation(); let rp = r.pose(&w.physics); let rl = rp.inverse() * t; println!("     (field collider {:?}: {:?} groups {:?} world ({:.3},{:.3},{:.3}) robot ({:.3},{:.3},{:.3}))", other.into_raw_parts().0, oc.shape().shape_type(), oc.collision_groups().memberships, t.x, t.y, t.z, rl.x, rl.y, rl.z); }
                         println!("     touching {:?} roller={} wrist-local ({:.2},{:.3},{:.2}) depth {:.4} normal(piece->other, wrist) ({:.2},{:.2},{:.2}) at {}", other.into_raw_parts().0, roller, lp.x, lp.y, lp.z, depth, n.x, n.y, n.z, pts.join(" "));
                     }
                 }
             }
             let ax = r.link_poses(r.pose(&w.physics))[2].rotation.inverse() * (*w.physics.bodies[w.pieces.last().unwrap().body].rotation() * Vector::X);
             println!("   last piece ({:.2},{:.2},{:.2}) wrist-local ({:.2},{:.2},{:.2}) axis ({:.2},{:.2},{:.2})", lp.x, lp.y, lp.z, lw.x, lw.y, lw.z, ax.x, ax.y, ax.z);
+            if scene.starts_with("score") {
+                let (_, _, _, br) = w.field.reef(r.alliance);
+                let pb = &w.physics.bodies[w.pieces.last().unwrap().body];
+                let (ax, mid) = sim::pieces::coral_axis(pb);
+                if let Some(b) = br.iter().filter(|b| b.level == scene[5..].parse::<u8>().unwrap_or(4)).min_by(|a, b| (a.tip - mid).length().total_cmp(&(b.tip - mid).length())) {
+                    let d = b.tip - mid;
+                    let along = d.dot(ax);
+                    let off = (d - ax * along).length();
+                    let rp = r.pose(&w.physics);
+                    let (tl, bl, ml, al) = (rp.inverse() * b.tip, rp.inverse() * b.base, rp.inverse() * mid, rp.rotation.inverse() * ax);
+                    println!("   nearest L{} tip {:.2},{:.2},{:.2}: along {:.3} off-axis {:.3} | robot frame: tip ({:.3},{:.3},{:.3}) base ({:.3},{:.3},{:.3}) coral ({:.3},{:.3},{:.3}) axis ({:.2},{:.2},{:.2})", b.level, b.tip.x, b.tip.y, b.tip.z, along, off, tl.x, tl.y, tl.z, bl.x, bl.y, bl.z, ml.x, ml.y, ml.z, al.x, al.y, al.z);
+                }
+            }
             println!("t {:.1} at ({:.2},{:.2}) {} holding {:?} zones {:?} score {} pieces {}", w.time, p.x, p.z, js.join(" "), r.brain.holding(), r.seen.iter().map(|z| z.len()).collect::<Vec<_>>(), w.score.blue, w.pieces.len());
         }
     }
