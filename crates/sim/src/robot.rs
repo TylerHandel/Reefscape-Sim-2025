@@ -186,6 +186,8 @@ pub struct Robot {
     pub enabled: bool,
     pub near_station: bool,
     pub reef_gap: f32,
+    /// how deep a pinned piece was pressed into one of its links last step (m, negative)
+    pub crush: f32,
     /// the colliders of each link (for drawing)
     pub link_colliders: Vec<Vec<ColliderHandle>>,
     pub chassis_colliders: Vec<ColliderHandle>,
@@ -303,7 +305,7 @@ impl Robot {
         Robot {
             team: b.team, name: b.name, alliance, body, half_l: hl, half_w: hw, swerve, max_speed: b.max_speed, max_omega: b.max_omega,
             joints, links, rollers: rollers_v, zones: b.zones, seen: vec![Vec::new(); n], speeds: Vec::new(), brain: b.brain,
-            cmd: Command::default(), enabled: false, near_station: false, reef_gap: 9.0, link_colliders, chassis_colliders, wheel_bodies, wheels,
+            cmd: Command::default(), enabled: false, near_station: false, reef_gap: 9.0, crush: 0.0, link_colliders, chassis_colliders, wheel_bodies, wheels,
         }
     }
 
@@ -316,6 +318,7 @@ impl Robot {
     /// stop where they were this step.
     pub fn stall(&mut self, physics: &PhysicsWorld, pieces: &[crate::pieces::Piece]) {
         let mut crush = false;
+        let mut deepest = 0.0f32;
         'all: for cols in &self.link_colliders {
             for &c in cols {
                 // (its rigid parts: a roller gives on its own spring)
@@ -332,13 +335,16 @@ impl Robot {
                     }));
                     if !pinned { continue }
                     let depth = pair.manifolds().iter().flat_map(|m| m.points.iter().map(|p| p.dist)).fold(0.0f32, f32::min);
-                    if depth < -0.012 {
+                    deepest = deepest.min(depth);
+                    // (driving it deeper than last step: backing off, or holding, is free)
+                    if depth < -0.012 && depth < self.crush - 0.0005 {
                         if std::env::var("STALLDBG").is_ok() { let cc = &physics.colliders[c]; eprintln!("stall: link collider {:?} ({:?} at {:?} on its link) piece {:?} depth {:.3}", c.into_raw_parts().0, cc.shape().shape_type(), cc.position_wrt_parent().map(|p| p.translation), ob.into_raw_parts().0, depth); }
                         crush = true; break 'all;
                     }
                 }
             }
         }
+        self.crush = deepest;
         if crush { for j in &mut self.joints { j.q = j.prev; j.v = 0.0; } }
     }
 

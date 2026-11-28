@@ -105,7 +105,7 @@ impl Script {
                     } else {
                         // (its `out` is the way an ALGAE goes through it, off the field)
                         let (_, mid, out) = w.field.processors.iter().find(|n| n.0 == r.alliance).copied().unwrap();
-                        (mid - out * (r.half_l + crate::robot::BUMPER_T + 0.3), out)
+                        (mid - out * (r.half_l + crate::robot::BUMPER_T + 0.4), out)
                     };
                     face_yaw(&mut c, face);
                     drive(&mut c, Vector::new(spot.x, 0.0, spot.z), 3.0);

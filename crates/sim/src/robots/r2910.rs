@@ -78,9 +78,9 @@ impl Spectre {
             Pose2910::Ground => reach(0.90, -0.02, 0.0, 0.46, FLOOR - 0.026),
             // (facing the CORAL STATION, its intake's lip up in the opening, the channel in line with
             // the chute: the CORAL slides down the chute straight into it)
-            Pose2910::Station => reach(0.50, 1.02, 55.0 * d, 0.36, FLOOR - 0.008),
+            Pose2910::Station => reach(0.50, 1.00, 55.0 * d, 0.36, FLOOR - 0.008),
             // (L1: the mouth over the trough, a hand above its lip, pointing steeply down into it)
-            Pose2910::Level(1) => reach(0.54, 0.62, -50.0 * d, 0.50, 0.0),
+            Pose2910::Level(1) => reach(0.52, 0.55, -50.0 * d, 0.50, 0.0),
             Pose2910::Level(l) => {
                 let a = 35.0 * d;
                 let h = match l { 2 => 31.875 * IN, 3 => 47.625 * IN, _ => 72.0 * IN };
