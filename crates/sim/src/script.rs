@@ -20,6 +20,7 @@ impl Script {
     /// what the scene starts with
     pub fn setup(&self, w: &mut World, ri: usize) {
         if self.name == "intake" || self.name.starts_with("score") { coral_ahead(w, ri, 1.25, self.angle); }
+        if self.name == "groundalgae" || self.name == "net" || self.name == "processor" { algae_ahead(w, ri, 1.4); }
     }
 
     /// the scripted driver's command at time t
@@ -81,10 +82,44 @@ impl Script {
                 if !algae && self.phase == 0 { c.level = Some(if high { 3 } else { 2 }); self.phase = 1; }
                 if algae { c.vx = -fwd.x * 0.8; c.vz = -fwd.z * 0.8; c.omega = 0.0; }
             }
+            "groundalgae" | "net" | "processor" => {
+                c.algae_mode = true;
+                if self.phase == 0 {
+                    c.intake = !algae;
+                    if t > 0.6 && !algae { c.vx = fwd.x * 0.6; c.vz = fwd.z * 0.6; }
+                    if algae && self.name != "groundalgae" { self.phase = 1; self.t0 = t; }
+                } else {
+                    // (to the NET from our side of the BARGE, or backed up to the PROCESSOR)
+                    let (spot, face) = if self.name == "net" {
+                        let (_, mid, _) = w.field.nets.iter().find(|n| n.0 == r.alliance).copied().unwrap();
+                        let toward = if mid.x > p.x { Vector::X } else { -Vector::X };
+                        (mid - toward * (crate::field::barge::DEPTH / 2.0 + r.half_l + crate::robot::BUMPER_T + 0.5), toward)
+                    } else {
+                        // (its `out` is the way an ALGAE goes through it, off the field)
+                        let (_, mid, out) = w.field.processors.iter().find(|n| n.0 == r.alliance).copied().unwrap();
+                        (mid - out * (r.half_l + crate::robot::BUMPER_T + 0.3), out)
+                    };
+                    face_yaw(&mut c, face);
+                    drive(&mut c, Vector::new(spot.x, 0.0, spot.z), 3.0);
+                    let there = Vector::new(spot.x - p.x, 0.0, spot.z - p.z).length() < 0.05;
+                    if self.phase == 1 && there { c.level = Some(if self.name == "net" { 4 } else { 1 }); self.phase = 2; self.t0 = t; }
+                    if self.phase == 2 && t > self.t0 + 1.6 { self.phase = 3; self.t0 = t; }
+                    if self.phase == 3 { c.score = t < self.t0 + 0.4; }
+                }
+            }
             _ => {}
         }
         c
     }
+}
+
+/// an ALGAE on the carpet `ahead` m in front of robot `ri`
+pub fn algae_ahead(w: &mut World, ri: usize, ahead: f32) {
+    let b = &w.physics.bodies[w.robots[ri].body];
+    let at = b.translation() + *b.rotation() * Vector::X * ahead + Vector::Y * (pieces::ALGAE_R + 0.002);
+    let g = pieces::algae(&mut w.physics, at);
+    w.pieces.push(Piece { kind: Kind::Algae, body: g });
+    w.scored.push(Scored::No);
 }
 
 /// a CORAL on the carpet `ahead` m in front of robot `ri`, turned `deg` from lengthwise

@@ -37,7 +37,7 @@ fn main() {
             let lp = w.physics.bodies[w.pieces.last().unwrap().body].translation();
             let lw = r.link_poses(r.pose(&w.physics))[2].inverse() * lp;
             if std::env::var("CONTACTS").is_ok() {
-                let track = if scene.starts_with("algae") { let wl = r.link_poses(r.pose(&w.physics))[2]; w.pieces.iter().filter(|p| p.kind == sim::pieces::Kind::Algae).min_by(|a, b| (wl.inverse() * w.physics.bodies[a.body].translation()).length().total_cmp(&(wl.inverse() * w.physics.bodies[b.body].translation()).length())).unwrap().body } else { w.pieces.last().unwrap().body };
+                let track = if scene.starts_with("algae") || scene == "net" || scene == "processor" || scene == "groundalgae" { let wl = r.link_poses(r.pose(&w.physics))[2]; w.pieces.iter().filter(|p| p.kind == sim::pieces::Kind::Algae).min_by(|a, b| (wl.inverse() * w.physics.bodies[a.body].translation()).length().total_cmp(&(wl.inverse() * w.physics.bodies[b.body].translation()).length())).unwrap().body } else { w.pieces.last().unwrap().body };
                 let pb = &w.physics.bodies[track];
                 for &c in pb.colliders() {
                     for pair in w.physics.narrow_phase.contact_pairs_with(c) {
@@ -96,7 +96,7 @@ fn main() {
                 let c = r.pose(&w.physics);
                 println!("   chassis y {:.4} pitch {:.4}", c.translation.y, (c.rotation * Vector::X).y);
             }
-            if scene.starts_with("algae") {
+            if scene.starts_with("algae") || scene == "net" || scene == "processor" || scene == "groundalgae" {
                 let wl = r.link_poses(r.pose(&w.physics))[2];
                 if let Some(q) = w.pieces.iter().filter(|p| p.kind == sim::pieces::Kind::Algae).map(|p| wl.inverse() * w.physics.bodies[p.body].translation()).min_by(|a, b| a.length().total_cmp(&b.length())) {
                     println!("   nearest ALGAE wrist-local ({:.2},{:.2},{:.2})", q.x, q.y, q.z);

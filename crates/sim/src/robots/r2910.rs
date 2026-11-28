@@ -97,8 +97,9 @@ impl Spectre {
             Pose2910::AlgaeReef(high) => reach(0.66, if high { 1.27 } else { 0.87 } + if self.algae { 0.15 } else { 0.03 }, 0.0, ALGAE_AT[0], ALGAE_AT[1]),
             Pose2910::AlgaeGround => reach(0.75, 0.21, -10.0 * d, ALGAE_AT[0], ALGAE_AT[1]),
             // (the NET over the BARGE: the arm up and the wrist back, flung up and over)
-            Pose2910::Net => [85.0 * d, EXT, 20.0 * d],
-            Pose2910::Processor => reach(0.62, 0.40, 0.0, ALGAE_AT[0], ALGAE_AT[1]),
+            Pose2910::Net => [85.0 * d, EXT, -30.0 * d],
+            // (the PROCESSOR: its ALGAE level with the opening, just short of it, to be spat in)
+            Pose2910::Processor => reach(0.55, 0.42, 0.0, ALGAE_AT[0], ALGAE_AT[1]),
         }
     }
 }
@@ -184,8 +185,8 @@ impl Brain for Spectre {
         io.go("extend", e);
         io.go("wrist", w);
         io.spin("coral", coral_w);
-        // (the funnel's belts only while taking one in)
-        let f = if coral_w > 2.0 { coral_w } else { 0.0 };
+        // (the funnel's belts: in while taking a CORAL in, out while flinging an ALGAE over them)
+        let f = if algae_w < -2.0 { algae_w } else if coral_w > 2.0 && algae_w == 0.0 { coral_w } else { 0.0 };
         io.spin("funnel_l", f);
         io.spin("funnel_r", f);
         io.spin("algae", algae_w);
@@ -249,7 +250,7 @@ pub fn build() -> Build {
         // (one side longer than the other: a CORAL squarely across the mouth meets the long one's
         // belt first, and it turns it)
         let flare = 0.5f32;
-        let len = if s > 0.0 { 0.24 } else { 0.14 };
+        let len = if s > 0.0 { 0.28 } else { 0.12 };
         let c = Vector::new(0.49 + len / 2.0 * flare.cos(), 0.0, s * (CORAL_OR + 0.03 + len / 2.0 * flare.sin()));
         // (each a belt running toward the mouth: a CORAL lying across the mouth has one end
         // dragged in, which turns it end-first)
