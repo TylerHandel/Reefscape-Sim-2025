@@ -20,7 +20,7 @@ use crate::rollers::Roller;
 
 /// the arm's pivot (robot frame: x forward, y up), the arm's length retracted (pivot to wrist), the
 /// extension's reach
-const PIVOT: [f32; 2] = [-0.17, 0.30];
+const PIVOT: [f32; 2] = [-0.261, 0.324];
 const ARM: f32 = 0.62;
 const EXT: f32 = 1.4;
 /// the wrist's pivot sits this far off the arm's line (the arm's +y; it hangs below): folded back
@@ -97,7 +97,7 @@ impl Spectre {
             // (a little high: the wheels under it lift it off the BRANCHES it rests on)
             // (then, holding it, higher still: up and over the BRANCHES' rise as it's pulled out)
             Pose2910::AlgaeReef(high) => reach(0.66, if high { 1.27 } else { 0.87 } + if self.algae { 0.15 } else { 0.03 }, 0.0, ALGAE_AT[0], ALGAE_AT[1]),
-            Pose2910::AlgaeGround => reach(0.75, 0.21, -10.0 * d, ALGAE_AT[0], ALGAE_AT[1]),
+            Pose2910::AlgaeGround => reach(0.75, 0.21, -25.0 * d, ALGAE_AT[0], ALGAE_AT[1]),
             // (the NET: up high by the BARGE, pointing up and out, shot over its edge into the NET)
             Pose2910::Net => [80.0 * d, EXT, -30.0 * d],
             // (the PROCESSOR: its ALGAE level with the opening, just short of it, to be spat in)
@@ -185,6 +185,8 @@ impl Brain for Spectre {
         let [p, e, w] = self.joints_for(self.pose);
         io.go("pivot", p);
         io.go("extend", e);
+        // (the arm's middle stage: a two-stage telescope's runs half as far)
+        io.go("arm1", e / 2.0);
         io.go("wrist", w);
         io.spin("coral", coral_w);
         // (the funnel's belts: in while taking a CORAL in, out while flinging an ALGAE over them)
@@ -204,6 +206,8 @@ pub fn build() -> Build {
         Joint::new("pivot", JointKind::Turn(Vector::Z), Parent::Chassis, Pose::from_parts(Vector::new(PIVOT[0], PIVOT[1], 0.0), Rotation::IDENTITY), -25.0 * d, 100.0 * d, 4.2, 26.0, 1.05),
         Joint::new("extend", JointKind::Slide(Vector::X), Parent::Link(0), Pose::IDENTITY, 0.0, EXT, 3.2, 22.0, 0.0),
         Joint::new("wrist", JointKind::Turn(Vector::Z), Parent::Link(1), Pose::from_parts(Vector::new(ARM, WRIST_UP, 0.0), Rotation::IDENTITY), -200.0 * d, 230.0 * d, 11.0, 70.0, 95.0 * d - 1.05),
+        // (the arm's middle stage, carried along with the end one: nothing on it but how it looks)
+        Joint::new("arm1", JointKind::Slide(Vector::X), Parent::Link(0), Pose::IDENTITY, 0.0, EXT / 2.0, 1.6, 11.0, 0.0),
     ];
     let mut parts: Vec<(Parent, ColliderBuilder, Option<(&'static str, Roller)>)> = Vec::new();
     // the arm: its outer tube (the pivot's link) and its stages (the extension's)
