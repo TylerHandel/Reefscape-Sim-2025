@@ -16,11 +16,13 @@ fn main() {
     // (the camera behind the Driver Station: its right is the field's -z for blue)
     let cam_right = Vector::new(0.0, 0.0, 1.0);
     let n = (secs * 120.0) as usize;
+    let every: usize = std::env::var("EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+    let from: f32 = std::env::var("FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
     for i in 0..n {
         let c = s.command(&w, 0, cam_right);
         w.robots[0].cmd = c;
         w.step();
-        if i % 60 == 0 {
+        if i % every == 0 && w.time >= from {
             let r = &w.robots[0];
             let b = &w.physics.bodies[r.body];
             let p = b.translation();
@@ -44,7 +46,8 @@ fn main() {
                     }
                 }
             }
-            println!("   last piece ({:.2},{:.2},{:.2}) wrist-local ({:.2},{:.2},{:.2})", lp.x, lp.y, lp.z, lw.x, lw.y, lw.z);
+            let ax = r.link_poses(r.pose(&w.physics))[2].rotation.inverse() * (*w.physics.bodies[w.pieces.last().unwrap().body].rotation() * Vector::X);
+            println!("   last piece ({:.2},{:.2},{:.2}) wrist-local ({:.2},{:.2},{:.2}) axis ({:.2},{:.2},{:.2})", lp.x, lp.y, lp.z, lw.x, lw.y, lw.z, ax.x, ax.y, ax.z);
             println!("t {:.1} at ({:.2},{:.2}) {} holding {:?} zones {:?} score {} pieces {}", w.time, p.x, p.z, js.join(" "), r.brain.holding(), r.seen.iter().map(|z| z.len()).collect::<Vec<_>>(), w.score.blue, w.pieces.len());
         }
     }

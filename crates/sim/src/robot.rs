@@ -257,12 +257,14 @@ impl Robot {
                 let (_, r) = roller.as_ref().unwrap();
                 let m = 0.12f32;
                 let lp = match on { Parent::Link(k) => poses[k], Parent::Chassis => pose };
-                let wb = physics.insert_body(RigidBodyBuilder::dynamic().pose(lp).gravity_scale(0.0).can_sleep(false).linear_damping(1.0).angular_damping(1.0));
+                // (its body at the roller itself, so the joint's give is the tread's, not a swing
+                // about the link's origin)
+                let wb = physics.insert_body(RigidBodyBuilder::dynamic().pose(lp * local).gravity_scale(0.0).can_sleep(false).linear_damping(1.0).angular_damping(1.0));
                 let hz = (r.k / m).sqrt() / std::f32::consts::TAU;
-                let j = FixedJointBuilder::new().softness(SpringCoefficients { natural_frequency: hz, damping_ratio: 1.0 });
+                let j = FixedJointBuilder::new().local_frame1(local).softness(SpringCoefficients { natural_frequency: hz, damping_ratio: 1.0 });
                 physics.impulse_joints.insert(target, wb, j, true);
                 wheel_bodies.push(wb);
-                physics.insert_collider(cb.mass(m), Some(wb))
+                physics.insert_collider(cb.position(Pose::IDENTITY).mass(m), Some(wb))
             } else {
                 physics.insert_collider(cb.density(if on == Parent::Chassis { 0.0 } else { 1.0 }), Some(target))
             };

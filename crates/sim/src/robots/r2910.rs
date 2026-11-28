@@ -23,6 +23,9 @@ use crate::rollers::Roller;
 const PIVOT: [f32; 2] = [-0.17, 0.30];
 const ARM: f32 = 0.62;
 const EXT: f32 = 1.4;
+/// the wrist's pivot sits this far off the arm's line (the arm's +y; it hangs below): folded back
+/// under the arm the intake clears it, and reaching the carpet ahead the arm stays over the bumper
+const WRIST_UP: f32 = -0.16;
 /// on the wrist: where a held CORAL's middle is (along the channel), and a held ALGAE's
 const CORAL_AT: f32 = 0.18;
 const ALGAE_AT: [f32; 2] = [0.16, CORAL_OR + 0.05 + 0.2064 - 0.02];
@@ -38,8 +41,9 @@ fn reach(x: f32, y: f32, pitch: f32, e: f32, up: f32) -> [f32; 3] {
     let wx = x - c * e + s * up;
     let wy = y - s * e - c * up;
     let (dx, dy) = (wx - PIVOT[0], wy - PIVOT[1]);
-    let q = dy.atan2(dx);
-    let len = dx.hypot(dy);
+    // (the wrist's pivot is (ARM + extension, WRIST_UP) in the arm's frame)
+    let len = (dx * dx + dy * dy - WRIST_UP * WRIST_UP).max(0.0).sqrt();
+    let q = dy.atan2(dx) - WRIST_UP.atan2(len);
     [q, (len - ARM).clamp(0.0, EXT), pitch - q]
 }
 
@@ -64,11 +68,12 @@ impl Spectre {
         let tip_ahead = 0.478;
         let along = 0.19;
         match p {
-            // (stowed: the arm low and level, the intake folded back over the frame)
-            Pose2910::Stow => [0.1, 0.0, 180.0 * d - 0.1],
+            // (stowed: the arm up and the wrist inside the frame's perimeter, the intake pointing up
+            // and a little back, a CORAL resting in it on its back stop)
+            Pose2910::Stow => [1.05, 0.0, 95.0 * d - 1.05],
             Pose2910::AlgaeStow => [0.35, 0.0, -0.35],
             // (the intake level on the carpet ahead of the bumpers, its lip down on it)
-            Pose2910::Ground => reach(0.80, 0.006, 0.0, 0.32, FLOOR),
+            Pose2910::Ground => reach(0.86, -0.002, 0.0, 0.42, FLOOR - 0.005),
             // (facing the CORAL STATION, its intake's lip up in the opening, the channel in line with
             // the chute: the CORAL slides down the chute straight into it)
             Pose2910::Station => reach(0.50, 1.02, 55.0 * d, 0.36, FLOOR - 0.008),
@@ -171,14 +176,21 @@ impl Brain for Spectre {
 pub fn build() -> Build {
     let d = std::f32::consts::PI / 180.0;
     let joints = vec![
-        Joint::new("pivot", JointKind::Turn(Vector::Z), Parent::Chassis, Pose::from_parts(Vector::new(PIVOT[0], PIVOT[1], 0.0), Rotation::IDENTITY), -25.0 * d, 100.0 * d, 4.2, 26.0, 0.1),
+        Joint::new("pivot", JointKind::Turn(Vector::Z), Parent::Chassis, Pose::from_parts(Vector::new(PIVOT[0], PIVOT[1], 0.0), Rotation::IDENTITY), -25.0 * d, 100.0 * d, 4.2, 26.0, 1.05),
         Joint::new("extend", JointKind::Slide(Vector::X), Parent::Link(0), Pose::IDENTITY, 0.0, EXT, 3.2, 22.0, 0.0),
-        Joint::new("wrist", JointKind::Turn(Vector::Z), Parent::Link(1), Pose::from_parts(Vector::new(ARM, 0.0, 0.0), Rotation::IDENTITY), -150.0 * d, 230.0 * d, 11.0, 70.0, 180.0 * d - 0.1),
+        Joint::new("wrist", JointKind::Turn(Vector::Z), Parent::Link(1), Pose::from_parts(Vector::new(ARM, WRIST_UP, 0.0), Rotation::IDENTITY), -150.0 * d, 230.0 * d, 11.0, 70.0, 95.0 * d - 1.05),
     ];
     let mut parts: Vec<(Parent, ColliderBuilder, Option<(&'static str, Roller)>)> = Vec::new();
     // the arm: its outer tube (the pivot's link) and its stages (the extension's)
     parts.push((Parent::Link(0), ColliderBuilder::cuboid(ARM / 2.0 - 0.06, 0.035, 0.05).translation(Vector::new(ARM / 2.0 - 0.06, 0.0, 0.0)), None));
-    parts.push((Parent::Link(1), ColliderBuilder::cuboid(ARM / 2.0 - 0.06, 0.025, 0.04).translation(Vector::new(ARM / 2.0, 0.0, 0.0)), None));
+    parts.push((Parent::Link(1), ColliderBuilder::cuboid(ARM / 2.0 - 0.1, 0.025, 0.04).translation(Vector::new(ARM / 2.0 - 0.03, 0.0, 0.0)), None));
+    // (its end: a fork, either side of the intake, down to the wrist's pivot; the intake swings
+    // between its tines)
+    for s in [1.0f32, -1.0] {
+        parts.push((Parent::Link(1), ColliderBuilder::cuboid(0.03, -WRIST_UP / 2.0 + 0.03, 0.006).translation(Vector::new(ARM - 0.02, WRIST_UP / 2.0, s * 0.215)), None));
+        parts.push((Parent::Link(1), ColliderBuilder::cuboid(0.07, 0.02, 0.006).translation(Vector::new(ARM - 0.17, 0.0, s * 0.215)), None));
+    }
+    parts.push((Parent::Link(1), ColliderBuilder::cuboid(0.015, 0.02, 0.215).translation(Vector::new(ARM - 0.22, 0.0, 0.0)), None));
     // the wrist's intake, along its x from the wrist (0) to its mouth: its floor, a smooth thick
     // plate (a thin one could slide into a CORAL's bore as a BRANCH does) and past it a ramped lip
     // down to the carpet; the vertical wheels in pairs either side of the channel, the front pair out
@@ -186,27 +198,28 @@ pub fn build() -> Build {
     // over the channel the horizontal wheels (axis -z: positive pulls in, toward -x, along its top);
     // past the front pair a funnel flaring out to steer a CORAL's end between them
     let (k, give) = (3000.0, 0.0);
-    // (the channel's roof, the horizontal wheels through it)
-    parts.push((Parent::Link(2), ColliderBuilder::cuboid(0.11, 0.003, HALF_W + 0.02).translation(Vector::new(0.10, CORAL_OR + 0.012, 0.0)), None));
+    // (no roof: the horizontal wheels over the channel are its top)
     // (one wedge: flat under the channel, its front sloping down to the carpet, no seam to catch on)
     {
         let hw = HALF_W + 0.03;
         let mut pts = Vec::new();
         for z in [-hw, hw] {
-            for (x, y) in [(-0.02f32, FLOOR), (0.26, FLOOR), (0.42, FLOOR - 0.022), (0.42, FLOOR - 0.03), (-0.02, FLOOR - 0.03)] { pts.push(Vector::new(x, y, z)); }
+            for (x, y) in [(-0.02f32, FLOOR), (0.26, FLOOR), (0.42, FLOOR - 0.005), (0.42, FLOOR - 0.008), (0.26, FLOOR - 0.02), (-0.02, FLOOR - 0.02)] { pts.push(Vector::new(x, y, z)); }
         }
         parts.push((Parent::Link(2), ColliderBuilder::convex_hull(&pts).expect("floor").friction(0.12), None));
     }
     for x in [0.06f32, 0.20, 0.34, 0.46] {
         for s in [1.0f32, -1.0] {
-            let r = if x > 0.4 { 0.03 } else { 0.024 };
+            // (the front pair bigger and softer: a CORAL's end pushes between them easily, and
+            // they take it by its sides)
+            let (r, k) = if x > 0.4 { (0.036, 900.0) } else { (0.024, k) };
             let c = Vector::new(x, 0.0, s * (CORAL_OR - 0.004 + r));
             parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.032, r).translation(c), Some(("coral", Roller::about(Vector::Y * s, c, r, give, k)))));
         }
     }
-    for x in [0.08f32, 0.22] {
+    for x in [0.05f32, 0.17] {
         let r = 0.025;
-        let c = Vector::new(x, CORAL_OR + r + 0.002, 0.0);
+        let c = Vector::new(x, CORAL_OR + r + 0.003, 0.0);
         parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.06, r).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("coral", Roller::about(-Vector::Z, c, r, give, k)))));
     }
     for s in [1.0f32, -1.0] {
