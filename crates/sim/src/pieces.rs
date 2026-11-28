@@ -62,11 +62,21 @@ pub fn coral(physics: &mut PhysicsWorld, p: Pose) -> RigidBodyHandle {
     body
 }
 
-/// An ALGAE at position at
+/// how far an ALGAE squashes against the REEF's pipes (it's a soft ball, and sits in the REEF with
+/// less room than its size: it's pulled out squashed)
+pub const ALGAE_SQUISH: f32 = 0.04;
+
+/// An ALGAE at position at: a ball, and against the REEF's pipes a smaller one (it squashes)
 pub fn algae(physics: &mut PhysicsWorld, at: Vector) -> RigidBodyHandle {
     let body = physics.insert_body(RigidBodyBuilder::dynamic().translation(at).linear_damping(0.08).angular_damping(0.3).ccd_enabled(true).can_sleep(true));
     physics.insert_collider(
-        ColliderBuilder::ball(ALGAE_R).mass(ALGAE_MASS).friction(0.9).restitution(0.55).collision_groups(groups()),
+        ColliderBuilder::ball(ALGAE_R).mass(ALGAE_MASS).friction(0.9).restitution(0.55)
+            .collision_groups(InteractionGroups::new(group::PIECE, Group::ALL - group::BORE - group::REEF, InteractionTestMode::And)),
+        Some(body),
+    );
+    physics.insert_collider(
+        ColliderBuilder::ball(ALGAE_R - ALGAE_SQUISH).density(0.0).friction(0.6).restitution(0.1)
+            .collision_groups(InteractionGroups::new(group::PIECE, group::REEF, InteractionTestMode::And)),
         Some(body),
     );
     body

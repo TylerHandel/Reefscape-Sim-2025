@@ -92,7 +92,9 @@ impl Spectre {
             }
             // (an ALGAE on the REEF: low ones at about 0.87 m, high ones about 1.27 m, 0.15 m in
             // from the face)
-            Pose2910::AlgaeReef(high) => reach(0.55, if high { 1.27 } else { 0.87 }, 0.0, ALGAE_AT[0], ALGAE_AT[1]),
+            // (a little high: the wheels under it lift it off the BRANCHES it rests on)
+            // (then, holding it, higher still: up and over the BRANCHES' rise as it's pulled out)
+            Pose2910::AlgaeReef(high) => reach(0.66, if high { 1.27 } else { 0.87 } + if self.algae { 0.15 } else { 0.03 }, 0.0, ALGAE_AT[0], ALGAE_AT[1]),
             Pose2910::AlgaeGround => reach(0.75, 0.21, -10.0 * d, ALGAE_AT[0], ALGAE_AT[1]),
             // (the NET over the BARGE: the arm up and the wrist back, flung up and over)
             Pose2910::Net => [85.0 * d, EXT, 20.0 * d],
@@ -162,7 +164,8 @@ impl Brain for Spectre {
         }
         // (a piece just taken: off the floor or the REEF to carry it)
         if self.coral && matches!(self.pose, Pose2910::Ground | Pose2910::Station) && !c.intake { self.pose = Pose2910::Stow; }
-        if self.algae && matches!(self.pose, Pose2910::AlgaeGround | Pose2910::AlgaeReef(_)) && !c.intake { self.pose = Pose2910::AlgaeStow; }
+        // (off the REEF only once it's backed away, pulling it straight out of its cradle)
+        if self.algae && matches!(self.pose, Pose2910::AlgaeGround | Pose2910::AlgaeReef(_)) && !c.intake && (self.pose == Pose2910::AlgaeGround || io.reef_gap > 0.35) { self.pose = Pose2910::AlgaeStow; }
         // (scored: back to stowed once it's gone)
         if !self.coral && !self.algae && self.eject <= 0.0 && matches!(self.pose, Pose2910::Level(_) | Pose2910::Net | Pose2910::Processor | Pose2910::AlgaeStow) {
             // (once it's backed off the REEF: folding the intake back at the REEF would hit what
@@ -264,13 +267,14 @@ pub fn build() -> Build {
     // positive pulls an ALGAE in, toward -x, along its underside)
     {
         let r = 0.04;
-        let c = Vector::new(0.12, ALGAE_AT[1] + crate::pieces::ALGAE_R + r - 0.03, 0.0);
+        let c = Vector::new(0.12, ALGAE_AT[1] + crate::pieces::ALGAE_R + r - 0.012, 0.0);
         parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.17, r).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("algae", Roller::about(-Vector::Z, c, r, 0.025, 2500.0).press(Vector::Y)))));
     }
     let zones = vec![
         Zone { on: Parent::Link(2), center: Vector::new(CORAL_AT, 0.0, 0.0), half: Vector::new(0.08, 0.04, 0.04) },
         Zone { on: Parent::Link(2), center: Vector::new(0.42, 0.0, 0.0), half: Vector::new(0.1, 0.07, 0.08) },
-        Zone { on: Parent::Link(2), center: Vector::new(ALGAE_AT[0], ALGAE_AT[1], 0.0), half: Vector::new(0.12, 0.1, 0.12) },
+        // (an ALGAE seated between the rollers, not just touching them)
+        Zone { on: Parent::Link(2), center: Vector::new(ALGAE_AT[0], ALGAE_AT[1], 0.0), half: Vector::new(0.06, 0.05, 0.08) },
     ];
     Build {
         team: "2910",

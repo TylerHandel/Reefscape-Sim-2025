@@ -205,9 +205,9 @@ impl World {
         let side = Vector::new(-out.z, 0.0, out.x);
         let back = r.half_l + crate::robot::BUMPER_T + 0.015;
         let spots = [face.mid + out * back + side * field::reef::SIDE, face.mid + out * back - side * field::reef::SIDE];
-        // (which is on the camera's left)
+        // (which is on the camera's left; without a CORAL, the face's middle, where its ALGAE is)
         let (a, bb) = (spots[0].dot(cam_right), spots[1].dot(cam_right));
-        let want = if (a < bb) == left { spots[0] } else { spots[1] };
+        let want = if !r.brain.holding().0 { face.mid + out * back } else if (a < bb) == left { spots[0] } else { spots[1] };
         let d = Vector::new(want.x - p.x, 0.0, want.z - p.z);
         let dist = d.length();
         // (fast from afar, easing in: as fast as stops it there)
