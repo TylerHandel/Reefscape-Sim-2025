@@ -2,8 +2,10 @@
 //!   - a full-width ground intake that deploys over the front bumper (65:1): a low front roller and a
 //!     free-pivoting compliant star roller take a CORAL at any angle, 2 in flex wheels and 4 in
 //!     squish wheels carry it up over the bumper, polycarbonate wedges center it;
-//!   - an indexer down the middle of the robot: star wheels at its mouth, laid out asymmetrically,
-//!     turn a CORAL end-first; 2 in flex wheels feed it back into the end effector;
+//!   - an indexer down the middle of the robot that turns a CORAL end-first and feeds it back into the
+//!     end effector (their star wheels, laid out asymmetrically, are modeled as what they do: a belt
+//!     in the tray's right half and funnel walls that are belts, the right one reaching further,
+//!     dragging a CORAL's right end round), and 2 in flex wheels that feed it;
 //!   - a two-stage cascade elevator (2 Kraken X60, 7:1, to full height in about half a second) at the
 //!     back, its carriage carrying a pivot (52:1);
 //!   - the end effector on that pivot, one Kraken X60 driving the CORAL wheels and the ALGAE wheels
@@ -131,8 +133,6 @@ impl Brain for Taiyaki {
         io.go("carriage", h / 2.0);
         io.go("pivot", p);
         io.spin("intake", intake_w);
-        io.spin("star_r", index_w * 1.4);
-        io.spin("star_l", index_w * 0.6);
         io.spin("feed", index_w);
         io.spin("belt", index_w * 0.8);
         io.spin("funnel_r", index_w * 1.2);
@@ -193,18 +193,10 @@ pub fn build() -> Build {
     // right end dragged back and turns end first; one lying along it rides the belt back)
     parts.push((Parent::Chassis, ColliderBuilder::cuboid(0.30, 0.006, 0.085).translation(Vector::new(0.07, TRAY - 0.006, 0.085)), Some(("belt", Roller::belt(-Vector::X, 0.0, 0.0)))));
     parts.push((Parent::Chassis, ColliderBuilder::cuboid(0.30, 0.006, 0.085).translation(Vector::new(0.07, TRAY - 0.006, -0.085)).friction(0.1), None));
-    // (the star wheels at its mouth: STARS=1)
-    if std::env::var("STARS").is_ok() {
-    for (s, g, x) in [(1.0f32, "star_r", 0.25f32), (-1.0, "star_l", 0.23)] {
-            let r = 0.062;
-            let c = Vector::new(x, cy, s * 0.112);
-            parts.push((Parent::Chassis, ColliderBuilder::cylinder(0.04, r).translation(c), Some((g, roll(Vector::Y * s, c, r, 1500.0).press(Vector::Z * s)))));
-        }
-    }
     for s in [1.0f32, -1.0] {
         // (the funnel walls: belts running in toward the flex wheels, the right one reaching further
         // forward, so a CORAL coming in across has its right end caught first and dragged round)
-        let (a, b) = if s > 0.0 { (Vector::new(0.36, 0.0, 0.21), Vector::new(0.06, 0.0, 0.085)) } else { (Vector::new(0.22, 0.0, -0.15), Vector::new(0.06, 0.0, -0.085)) };
+        let (a, b) = if s > 0.0 { (Vector::new(0.36, 0.0, 0.21), Vector::new(0.045, 0.0, 0.10)) } else { (Vector::new(0.22, 0.0, -0.16), Vector::new(0.045, 0.0, -0.10)) };
         let m = (a + b) * 0.5;
         let dir = (b - a).normalize();
         let len = (b - a).length();
@@ -212,9 +204,8 @@ pub fn build() -> Build {
         let out = Vector::new(-dir.z, 0.0, dir.x) * if s > 0.0 { -1.0 } else { 1.0 };
         let out = if out.z * s < 0.0 { -out } else { out };
         parts.push((Parent::Chassis, ColliderBuilder::cuboid(len / 2.0, 0.06, 0.006).position(Pose::from_parts(Vector::new(m.x, cy + 0.02, m.z), Rotation::from_rotation_y(yaw))), Some((if s > 0.0 { "funnel_r" } else { "funnel_l" }, Roller::belt(dir, 0.0, 2000.0).press(out)))));
-        // (behind the flex wheels, the channel's walls: they start behind the first pair, so a
-        // CORAL's end meets only the wheels)
-        parts.push((Parent::Chassis, ColliderBuilder::cuboid(0.08, 0.06, 0.004).translation(Vector::new(-0.13, cy + 0.02, s * (CORAL_OR + 0.008))).friction(0.15), None));
+        // (no walls between the flex wheels: they're the guide, and a wall's edge is something for a
+        // crooked CORAL's end to catch on)
         // (the first pair bigger and softer, so a CORAL's end pushes in between them)
         // (the first pair big and soft on long swings: a CORAL's end, even coming in crooked, is
         // caught between them and pulled in by it, which straightens it)
