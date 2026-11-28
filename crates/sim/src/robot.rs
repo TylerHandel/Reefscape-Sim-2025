@@ -262,9 +262,18 @@ impl Robot {
                 let lp = match on { Parent::Link(k) => poses[k], Parent::Chassis => pose };
                 // (its body at the roller itself, so the joint's give is the tread's, not a swing
                 // about the link's origin)
-                let wb = physics.insert_body(RigidBodyBuilder::dynamic().pose(lp * local).gravity_scale(0.0).can_sleep(false).linear_damping(1.0).angular_damping(1.0));
-                let hz = (r.k / m).sqrt() / std::f32::consts::TAU;
-                let j = FixedJointBuilder::new().local_frame1(local).softness(SpringCoefficients { natural_frequency: hz, damping_ratio: 1.0 });
+                let wb = physics.insert_body(RigidBodyBuilder::dynamic().pose(lp * local).gravity_scale(0.0).can_sleep(false));
+                // (a slide along `press`: the frames' x that way, the roller's own frame kept)
+                let press = if r.press.length_squared() > 0.5 { r.press } else { Vector::X };
+                let turn = Rotation::from_rotation_arc(Vector::X, press);
+                let f1 = Pose::from_parts(local.translation, turn);
+                let f2 = Pose::from_parts(Vector::ZERO, local.rotation.inverse() * turn);
+                let mut j = GenericJointBuilder::new(JointAxesMask::LOCKED_PRISMATIC_AXES).local_frame1(f1).local_frame2(f2);
+                if r.press.length_squared() > 0.5 {
+                    j = j.limits(JointAxis::LinX, [-0.004, 0.015]).motor_model(JointAxis::LinX, MotorModel::ForceBased).motor_position(JointAxis::LinX, 0.0, r.k, 2.0 * (r.k * m).sqrt());
+                } else {
+                    j = j.limits(JointAxis::LinX, [0.0, 0.0]);
+                }
                 physics.impulse_joints.insert(target, wb, j, true);
                 wheel_bodies.push(wb);
                 physics.insert_collider(cb.position(Pose::IDENTITY).mass(m), Some(wb))

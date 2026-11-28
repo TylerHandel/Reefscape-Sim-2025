@@ -69,6 +69,32 @@ fn main() {
                     println!("   nearest L{} tip {:.2},{:.2},{:.2}: along {:.3} off-axis {:.3} | robot frame: tip ({:.3},{:.3},{:.3}) base ({:.3},{:.3},{:.3}) coral ({:.3},{:.3},{:.3}) axis ({:.2},{:.2},{:.2})", b.level, b.tip.x, b.tip.y, b.tip.z, along, off, tl.x, tl.y, tl.z, bl.x, bl.y, bl.z, ml.x, ml.y, ml.z, al.x, al.y, al.z);
                 }
             }
+            if std::env::var("LAG").is_ok() {
+                let mut worst = (0.0f32, 0.0f32);
+                for &wb in &r.wheel_bodies {
+                    for (h1, h2, _, j) in w.physics.impulse_joints.attached_joints(wb) {
+                        let (b1, b2) = (&w.physics.bodies[h1], &w.physics.bodies[h2]);
+                        let f1 = b1.position() * j.data.local_frame1;
+                        let f2 = b2.position() * j.data.local_frame2;
+                        let d = (f1.translation - f2.translation).length();
+                        let a = (f1.rotation.inverse() * f2.rotation).to_scaled_axis().length();
+                        if d > worst.0 { worst.0 = d; }
+                        if a > worst.1 { worst.1 = a; }
+                    }
+                }
+                println!("   roller joints: worst offset {:.4} m, {:.3} rad", worst.0, worst.1);
+            }
+            if std::env::var("LINKS").is_ok() {
+                let lp = r.link_poses(r.pose(&w.physics));
+                for (k, l) in r.links.iter().enumerate() {
+                    let a = w.physics.bodies[l.body].position();
+                    let d = a.translation - lp[k].translation;
+                    let rl = r.pose(&w.physics).rotation.inverse() * d;
+                    println!("   link {} actual-vs-computed (robot frame) ({:.4},{:.4},{:.4})", k, rl.x, rl.y, rl.z);
+                }
+                let c = r.pose(&w.physics);
+                println!("   chassis y {:.4} pitch {:.4}", c.translation.y, (c.rotation * Vector::X).y);
+            }
             println!("t {:.1} at ({:.2},{:.2}) {} holding {:?} zones {:?} score {} pieces {}", w.time, p.x, p.z, js.join(" "), r.brain.holding(), r.seen.iter().map(|z| z.len()).collect::<Vec<_>>(), w.score.blue, w.pieces.len());
         }
     }

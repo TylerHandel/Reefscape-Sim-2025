@@ -4,9 +4,10 @@
 //! holds it, stalled) exactly as far as friction and the normal force allow. Nothing is moved by
 //! code: a roller that isn't pressing on a piece doesn't move it.
 //!
-//! Their tread is compliant: a roller rides on its own light body held to its mechanism by a soft
-//! joint (robot.rs), its spring `k`, so a piece squeezed between two rollers is gripped, as by real
-//! compliant wheels, instead of being shot out by two rigid surfaces.
+//! Their tread is compliant: a roller rides on its own light body on a short slide in its mechanism
+//! (robot.rs), sprung (`k`) the way a piece presses it and rigid every other way, so a piece
+//! squeezed between two rollers is gripped, as by real compliant wheels, instead of being shot out
+//! by two rigid surfaces.
 
 use std::collections::HashMap;
 use std::sync::RwLock;
@@ -18,13 +19,17 @@ use rapier3d::math::Vector;
 /// (m/s, turning right-handed about the axis), its tread's give (m) and spring (N/m). A belt: the
 /// way its surface moves (local, unit) instead of an axis.
 #[derive(Debug, Clone, Copy)]
-pub struct Roller { pub axis: Vector, pub center: Vector, pub radius: f32, pub belt: Option<Vector>, pub speed: f32, pub give: f32, pub k: f32 }
+pub struct Roller { pub axis: Vector, pub center: Vector, pub radius: f32, pub belt: Option<Vector>, pub speed: f32, pub give: f32, pub k: f32, pub press: Vector }
 
 impl Roller {
     /// a roller of radius r turning about `axis` through `center` (its link's frame)
-    pub fn about(axis: Vector, center: Vector, r: f32, give: f32, k: f32) -> Self { Roller { axis: axis.normalize(), center, radius: r, belt: None, speed: 0.0, give, k } }
+    pub fn about(axis: Vector, center: Vector, r: f32, give: f32, k: f32) -> Self { Roller { axis: axis.normalize(), center, radius: r, belt: None, speed: 0.0, give, k, press: Vector::ZERO } }
     /// a belt (or a plate of wheels) whose surface moves along `dir` (its link's frame)
-    pub fn belt(dir: Vector, give: f32, k: f32) -> Self { Roller { axis: Vector::X, center: Vector::ZERO, radius: 0.0, belt: Some(dir.normalize()), speed: 0.0, give, k } }
+    pub fn belt(dir: Vector, give: f32, k: f32) -> Self { Roller { axis: Vector::X, center: Vector::ZERO, radius: 0.0, belt: Some(dir.normalize()), speed: 0.0, give, k, press: Vector::ZERO } }
+
+    /// the way its tread gives when a piece presses on it (its link's frame: from the piece toward
+    /// the roller): it rides on a slide that way, sprung (k), rigid every other way
+    pub fn press(mut self, dir: Vector) -> Self { self.press = dir.normalize(); self }
 
     /// its surface's velocity at world point p (relative to its own body), world frame
     pub fn surface(&self, col: &Collider, p: Vector) -> Vector {

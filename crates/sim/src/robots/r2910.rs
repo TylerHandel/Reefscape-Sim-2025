@@ -73,7 +73,7 @@ impl Spectre {
             Pose2910::Stow => [1.05, 0.0, 95.0 * d - 1.05],
             Pose2910::AlgaeStow => [0.35, 0.0, -0.35],
             // (the intake level on the carpet ahead of the bumpers, its lip down on it)
-            Pose2910::Ground => reach(0.86, -0.008, 0.0, 0.42, FLOOR - 0.014),
+            Pose2910::Ground => reach(0.90, -0.02, 0.0, 0.46, FLOOR - 0.026),
             // (facing the CORAL STATION, its intake's lip up in the opening, the channel in line with
             // the chute: the CORAL slides down the chute straight into it)
             Pose2910::Station => reach(0.50, 1.02, 55.0 * d, 0.36, FLOOR - 0.008),
@@ -215,17 +215,15 @@ pub fn build() -> Build {
     // past the front pair a funnel flaring out to steer a CORAL's end between them
     let (k, give) = (8000.0, 0.0);
     // (no roof: the horizontal wheels over the channel are its top)
-    // (one wedge: flat under the channel, its front sloping down to the carpet, no seam to catch on)
+    // (one wedge: flat under the channel, its front sloping down into the carpet's pile (a CORAL's
+    // edge meets only the slope, never the lip's edge), no seam to catch on)
     {
         let hw = HALF_W + 0.03;
         let mut pts = Vec::new();
         for z in [-hw, hw] {
-            for (x, y) in [(-0.02f32, FLOOR), (0.26, FLOOR), (0.42, FLOOR - 0.014), (0.42, FLOOR - 0.017), (0.26, FLOOR - 0.02), (-0.02, FLOOR - 0.02)] { pts.push(Vector::new(x, y, z)); }
+            for (x, y) in [(-0.02f32, FLOOR), (0.26, FLOOR), (0.46, FLOOR - 0.026), (0.46, FLOOR - 0.029), (0.26, FLOOR - 0.03), (-0.02, FLOOR - 0.03)] { pts.push(Vector::new(x, y, z)); }
         }
         parts.push((Parent::Link(2), ColliderBuilder::convex_hull(&pts).expect("floor").friction(0.12), None));
-        // (under its back, the frame it's built on: thick, so a CORAL swung hard against the floor
-        // can't get through it)
-        parts.push((Parent::Link(2), ColliderBuilder::cuboid(0.13, 0.025, hw).translation(Vector::new(0.11, FLOOR - 0.03, 0.0)), None));
     }
     for x in [0.06f32, 0.20, 0.34, 0.46] {
         for s in [1.0f32, -1.0] {
@@ -233,13 +231,13 @@ pub fn build() -> Build {
             // they take it by its sides)
             let (r, k) = if x > 0.4 { (0.036, 900.0) } else { (0.024, k) };
             let c = Vector::new(x, 0.0, s * (CORAL_OR - 0.004 + r));
-            parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.032, r).translation(c), Some(("coral", Roller::about(Vector::Y * s, c, r, give, k)))));
+            parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.032, r).translation(c), Some(("coral", Roller::about(Vector::Y * s, c, r, give, k).press(Vector::Z * s)))));
         }
     }
     for x in [0.05f32, 0.17, 0.29, 0.41] {
         let r = 0.025;
         let c = Vector::new(x, CORAL_OR + r + 0.003, 0.0);
-        parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.06, r).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("coral", Roller::about(-Vector::Z, c, r, give, k)))));
+        parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.06, r).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("coral", Roller::about(-Vector::Z, c, r, give, k).press(Vector::Y)))));
     }
     for s in [1.0f32, -1.0] {
         // (one side longer than the other: a CORAL squarely across the mouth meets the long one's
@@ -249,7 +247,7 @@ pub fn build() -> Build {
         let c = Vector::new(0.49 + len / 2.0 * flare.cos(), 0.0, s * (CORAL_OR + 0.03 + len / 2.0 * flare.sin()));
         // (each a belt running toward the mouth: a CORAL lying across the mouth has one end
         // dragged in, which turns it end-first)
-        let belt = Roller::belt(-Vector::new(flare.cos(), 0.0, s * flare.sin()), 0.0, 2000.0);
+        let belt = Roller::belt(-Vector::new(flare.cos(), 0.0, s * flare.sin()), 0.0, 2000.0).press(Vector::new(-flare.sin(), 0.0, s * flare.cos()));
         parts.push((Parent::Link(2), ColliderBuilder::cuboid(len / 2.0, CORAL_OR + 0.01, 0.006).position(Pose::from_parts(c, Rotation::from_rotation_y(-s * flare))), Some((if s > 0.0 { "funnel_l" } else { "funnel_r" }, belt))));
     }
     // the back stop (the CORAL stops against it, unless the wheels run it out the back)
@@ -264,7 +262,7 @@ pub fn build() -> Build {
     {
         let r = 0.04;
         let c = Vector::new(0.12, ALGAE_AT[1] + crate::pieces::ALGAE_R + r - 0.03, 0.0);
-        parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.17, r).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("algae", Roller::about(-Vector::Z, c, r, 0.025, 2500.0)))));
+        parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.17, r).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("algae", Roller::about(-Vector::Z, c, r, 0.025, 2500.0).press(Vector::Y)))));
     }
     let zones = vec![
         Zone { on: Parent::Link(2), center: Vector::new(CORAL_AT, 0.0, 0.0), half: Vector::new(0.08, 0.04, 0.04) },

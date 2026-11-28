@@ -52,7 +52,7 @@ impl World {
         let mut physics = PhysicsWorld::default();
         physics.gravity = Vector::new(0.0, -9.81, 0.0);
         physics.integration_parameters.dt = DT;
-        physics.integration_parameters.num_solver_iterations = 6;
+        physics.integration_parameters.num_solver_iterations = std::env::var("ITER").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
         let field = Field::build(&mut physics, [true; 6]);
         let rollers = Rollers::default();
         let mut w = World { physics, rollers, field, pieces: Vec::new(), scored: Vec::new(), robots: Vec::new(), hp: vec![HumanPlayer { supply: 29, wait: 0.0 }; 4], phase: Phase::Pre, clock: 0.0, time: 0.0, score: Score::default(), starts: Vec::new() };
