@@ -146,6 +146,10 @@ pub trait Brain: Send + Sync {
     fn level(&self) -> u8 { 4 }
     /// whether it wants a CORAL from the human player now
     fn wants_coral(&self) -> bool { false }
+    /// which end it scores with now (as it's set: level, mode): its back (true) or its front
+    fn scores_back(&self) -> bool { false }
+    /// how far off a REEF face its bumpers sit to score (m)
+    fn standoff(&self) -> f32 { 0.015 }
 }
 
 /// How a robot is built: its frame, its drive, and its mechanisms (made by a team module)
@@ -252,7 +256,7 @@ impl Robot {
             // moves regardless of the field), it meets only the pieces)
             if roller.is_some() {
                 cb = cb.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS).friction(1.4).friction_combine_rule(CoefficientCombineRule::Max);
-                if on != Parent::Chassis { cb = cb.collision_groups(InteractionGroups::new(group::MECH, group::PIECE | group::CORAL, InteractionTestMode::And)); }
+                cb = cb.collision_groups(InteractionGroups::new(group::MECH, group::PIECE | group::CORAL, InteractionTestMode::And));
             }
             let target = match on { Parent::Chassis => body, Parent::Link(k) => links[k].body };
             // (a roller's axis and center are given in its link's frame: the hook reads them in the
@@ -268,7 +272,7 @@ impl Robot {
             // a roller with a compliant tread rides on its own light body, held to its link by a
             // soft joint (k: its spring, N/m): squeezed against a piece, it gives and presses back as
             // the tread would, and the solver sees that press, so its grip is real friction
-            let compliant = roller.as_ref().is_some_and(|(_, r)| r.k > 0.0) && on != Parent::Chassis;
+            let compliant = roller.as_ref().is_some_and(|(_, r)| r.k > 0.0);
             let h = if compliant {
                 let (_, r) = roller.as_ref().unwrap();
                 let m = 0.12f32;

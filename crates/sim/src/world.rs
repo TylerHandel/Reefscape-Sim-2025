@@ -204,7 +204,7 @@ impl World {
         let Some(face) = faces.iter().min_by(|a, b| (a.mid - p).length().total_cmp(&(b.mid - p).length())) else { return (0.0, 0.0, 0.0) };
         let out = face.out;
         let side = Vector::new(-out.z, 0.0, out.x);
-        let back = r.half_l + crate::robot::BUMPER_T + 0.015;
+        let back = r.half_l + crate::robot::BUMPER_T + r.brain.standoff();
         let spots = [face.mid + out * back + side * field::reef::SIDE, face.mid + out * back - side * field::reef::SIDE];
         // (which is on the camera's left; without a CORAL, the face's middle, where its ALGAE is)
         let (a, bb) = (spots[0].dot(cam_right), spots[1].dot(cam_right));
@@ -220,7 +220,8 @@ impl World {
         let v = if dist > 1e-4 { d / dist * speed } else { Vector::ZERO };
         let f = *b.rotation() * Vector::X;
         let yaw = (-f.z).atan2(f.x);
-        let goal = (out.z).atan2(-out.x);
+        // (its scoring end to the REEF: its front, or for a robot that scores out its back, its back)
+        let goal = if r.brain.scores_back() { (-out.z).atan2(out.x) } else { (out.z).atan2(-out.x) };
         let mut e = goal - yaw;
         while e > std::f32::consts::PI { e -= std::f32::consts::TAU; }
         while e < -std::f32::consts::PI { e += std::f32::consts::TAU; }

@@ -103,6 +103,14 @@ fn main() {
                     println!("   nearest ALGAE wrist-local ({:.2},{:.2},{:.2})", q.x, q.y, q.z);
                 }
             }
+            if std::env::var("RF").is_ok() {
+                let rp = r.pose(&w.physics);
+                let pb = &w.physics.bodies[w.pieces.last().unwrap().body];
+                let q = rp.inverse() * pb.translation();
+                let a = rp.rotation.inverse() * (*pb.rotation() * Vector::X);
+                let v = rp.rotation.inverse() * pb.linvel();
+                println!("   robot-frame piece ({:.3},{:.3},{:.3}) axis ({:.2},{:.2},{:.2}) vel ({:.2},{:.2},{:.2})", q.x, q.y, q.z, a.x, a.y, a.z, v.x, v.y, v.z);
+            }
             println!("t {:.1} at ({:.2},{:.2}) {} holding {:?} zones {:?} score {} pieces {}", w.time, p.x, p.z, js.join(" "), r.brain.holding(), r.seen.iter().map(|z| z.len()).collect::<Vec<_>>(), w.score.blue, w.pieces.len());
         }
     }
