@@ -239,22 +239,30 @@ impl Field {
             let mid = Vector::new(x, 0.0, z);
             let back = mid - out * 0.06;
             let (b, t) = (station::OPEN_BOTTOM, station::OPEN_BOTTOM + station::OPEN_H);
+            // (the opening is square to the chute, so in the wall's plane it reaches up to where the
+            // chute's roof meets the wall: a CORAL sliding down end first fits through)
+            let c = station::CHUTE_DEG.to_radians();
+            let roof_gap = station::OPEN_H + 0.03;
+            let roof_s = roof_gap * c.sin() / c.cos();
+            let top = b + roof_gap * c.cos() + roof_s * c.sin();
             // (below the opening, over it, and either side of it)
             add(bx(back + Vector::Y * (b / 2.0), Vector::new(0.06, b / 2.0, len / 2.0), rot, group::FIELD), physics);
-            add(bx(back + Vector::Y * ((t + WALL_H) / 2.0), Vector::new(0.06, (WALL_H - t) / 2.0, len / 2.0), rot, group::FIELD), physics);
+            // (over the opening, a thin panel in the wall's plane, so it doesn't overhang the chute)
+            add(bx(mid - out * 0.015 + Vector::Y * ((top + WALL_H) / 2.0), Vector::new(0.015, (WALL_H - top) / 2.0, len / 2.0), rot, group::FIELD), physics);
             for s in [-1.0f32, 1.0] {
                 let e = station::OPEN_W / 2.0 + (len / 2.0 - station::OPEN_W / 2.0) / 2.0;
-                add(bx(back + along * (s * e) + Vector::Y * ((b + t) / 2.0), Vector::new(0.06, (t - b) / 2.0, (len / 2.0 - station::OPEN_W / 2.0) / 2.0), rot, group::FIELD), physics);
+                add(bx(back + along * (s * e) + Vector::Y * ((b + top) / 2.0), Vector::new(0.06, (top - b) / 2.0, (len / 2.0 - station::OPEN_W / 2.0) / 2.0), rot, group::FIELD), physics);
             }
             // the chute: a ramp up and back from the opening's bottom at 55 degrees, its sides, its roof
-            let c = station::CHUTE_DEG.to_radians();
+            // (from the wall back)
             let dir = -out * c.cos() + Vector::Y * c.sin();
             let base = mid + Vector::Y * b;
             let floor_mid = base + dir * (station::CHUTE_LEN / 2.0) - (Vector::Y * c.cos() + out * c.sin()) * 0.01;
             let tilt = Rotation::from_axis_angle(along, -c);
             add(bx(floor_mid, Vector::new(station::CHUTE_LEN / 2.0, 0.01, station::OPEN_W / 2.0), tilt * rot, group::FIELD).friction(0.25), physics);
-            let roof_mid = floor_mid + (Vector::Y * c.cos() + out * c.sin()) * (station::OPEN_H + 0.04);
-            add(bx(roof_mid, Vector::new(station::CHUTE_LEN / 2.0, 0.01, station::OPEN_W / 2.0), tilt * rot, group::FIELD), physics);
+            let roof_len = station::CHUTE_LEN - roof_s;
+            let roof_mid = base + dir * (roof_s + roof_len / 2.0) + (Vector::Y * c.cos() + out * c.sin()) * (roof_gap + 0.01);
+            add(bx(roof_mid, Vector::new(roof_len / 2.0, 0.01, station::OPEN_W / 2.0), tilt * rot, group::FIELD), physics);
             for s in [-1.0f32, 1.0] {
                 add(bx(floor_mid + along * (s * (station::OPEN_W / 2.0 + 0.01)) + (Vector::Y * c.cos() + out * c.sin()) * (station::OPEN_H / 2.0 + 0.02), Vector::new(station::CHUTE_LEN / 2.0, station::OPEN_H / 2.0 + 0.03, 0.01), tilt * rot, group::FIELD), physics);
             }

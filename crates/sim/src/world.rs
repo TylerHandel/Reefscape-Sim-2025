@@ -152,16 +152,18 @@ impl World {
             let hp = &mut self.hp[si];
             hp.wait = (hp.wait - dt).max(0.0);
             if hp.wait > 0.0 || hp.supply == 0 || self.phase == Phase::Done || self.phase == Phase::Pre { continue }
-            let wanted = self.robots.iter().any(|r| {
-                if r.alliance != st.alliance || !r.brain.wants_coral() { return false }
+            // (who's coming for one: the nearest robot of theirs that wants a CORAL and is intaking
+            // near the station, driving at it, or at it)
+            let wanted = self.robots.iter().filter_map(|r| {
+                if r.alliance != st.alliance || !r.brain.wants_coral() { return None }
                 let b = &self.physics.bodies[r.body];
                 let p = b.translation();
                 let to = Vector::new(st.mid.x - p.x, 0.0, st.mid.z - p.z);
                 let d = to.length();
                 let toward = b.linvel().dot(to / d.max(1e-3));
-                (r.cmd.intake && d < 2.2) || (d < 5.0 && toward > 0.8) || d < 1.4
-            });
-            if !wanted { continue }
+                ((r.cmd.intake && d < 2.2) || (d < 3.0 && toward > 0.8) || d < 1.4).then_some((d, p))
+            }).min_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((_, at)) = wanted else { continue };
             // (the chute clear: no CORAL near the drop or still sliding down)
             let busy = self.pieces.iter().any(|p| p.kind == Kind::Coral && {
                 let q = self.physics.bodies[p.body].translation();
@@ -170,13 +172,15 @@ impl World {
             });
             if busy { continue }
             // a CORAL down the chute near its top, end first (it slides out of the opening end first,
-            // into a robot's intake), a little off the middle and turned
+            // into a robot's intake), dropped in front of that robot (as a good human player does,
+            // give or take a few cm) and a little turned
             let jitter = ((self.time * 7.31).sin()) * 0.25;
+            let aim = (at - st.mid).dot(st.along).clamp(-field::station::OPEN_W / 2.0 + 0.2, field::station::OPEN_W / 2.0 - 0.2);
             let c55 = field::station::CHUTE_DEG.to_radians();
             let down = (st.out * c55.cos() - Vector::Y * c55.sin()).normalize();
             let side = Rotation::from_axis_angle(Vector::Y, jitter * 0.3);
             let rot = Rotation::from_rotation_arc(Vector::X, side * down);
-            let c = pieces::coral(&mut self.physics, Pose::from_parts(st.drop + st.along * (jitter * 0.6), rot));
+            let c = pieces::coral(&mut self.physics, Pose::from_parts(st.drop + st.along * (aim + jitter * 0.12), rot));
             self.physics.bodies[c].set_linvel(-st.out * 0.2 - Vector::Y * 0.3, true);
             self.pieces.push(Piece { kind: Kind::Coral, body: c });
             self.scored.push(Scored::No);
