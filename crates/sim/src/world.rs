@@ -133,6 +133,8 @@ impl World {
         for r in &mut self.robots {
             let p = self.physics.bodies[r.body].translation();
             r.near_station = self.field.stations.iter().any(|s| s.alliance == r.alliance && Vector::new(s.mid.x - p.x, 0.0, s.mid.z - p.z).length() < r.half_l + crate::robot::BUMPER_T + 0.75);
+            let (_, _, faces, _) = self.field.reef(r.alliance);
+            r.reef_gap = faces.iter().map(|f| (Vector::new(p.x, 0.0, p.z) - f.mid).dot(f.out)).fold(f32::MIN, f32::max) - r.half_l - crate::robot::BUMPER_T;
         }
         for p in &self.pieces { self.physics.bodies[p.body].reset_forces(false); }
         for r in &mut self.robots { r.pre_step(&mut self.physics, &self.rollers, dt); }

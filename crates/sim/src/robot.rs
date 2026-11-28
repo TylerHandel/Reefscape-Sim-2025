@@ -119,6 +119,8 @@ pub struct Io<'a> {
     pub enabled: bool,
     /// whether it's at one of its alliance's CORAL STATIONS (backed up to it)
     pub near_station: bool,
+    /// how far its bumpers are from the nearest face of its REEF (m)
+    pub reef_gap: f32,
 }
 impl Io<'_> {
     pub fn joint(&mut self, name: &str) -> &mut Joint { self.joints.iter_mut().find(|j| j.name == name).unwrap_or_else(|| panic!("no joint {name}")) }
@@ -180,6 +182,7 @@ pub struct Robot {
     pub cmd: Command,
     pub enabled: bool,
     pub near_station: bool,
+    pub reef_gap: f32,
     /// the colliders of each link (for drawing)
     pub link_colliders: Vec<Vec<ColliderHandle>>,
     pub chassis_colliders: Vec<ColliderHandle>,
@@ -292,7 +295,7 @@ impl Robot {
         Robot {
             team: b.team, name: b.name, alliance, body, half_l: hl, half_w: hw, swerve, max_speed: b.max_speed, max_omega: b.max_omega,
             joints, links, rollers: rollers_v, zones: b.zones, seen: vec![Vec::new(); n], speeds: Vec::new(), brain: b.brain,
-            cmd: Command::default(), enabled: false, near_station: false, link_colliders, chassis_colliders, wheel_bodies, wheels,
+            cmd: Command::default(), enabled: false, near_station: false, reef_gap: 9.0, link_colliders, chassis_colliders, wheel_bodies, wheels,
         }
     }
 
@@ -314,7 +317,7 @@ impl Robot {
     pub fn pre_step(&mut self, physics: &mut PhysicsWorld, rollers: &Rollers, dt: f32) {
         // the code
         {
-            let mut io = Io { cmd: self.cmd, dt, joints: &mut self.joints, speeds: &mut self.speeds, seen: &self.seen, enabled: self.enabled, near_station: self.near_station };
+            let mut io = Io { cmd: self.cmd, dt, joints: &mut self.joints, speeds: &mut self.speeds, seen: &self.seen, enabled: self.enabled, near_station: self.near_station, reef_gap: self.reef_gap };
             self.brain.update(&mut io);
         }
         for j in &mut self.joints { j.step(dt); }

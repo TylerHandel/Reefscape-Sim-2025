@@ -164,8 +164,10 @@ impl Brain for Spectre {
         if self.algae && matches!(self.pose, Pose2910::AlgaeGround | Pose2910::AlgaeReef(_)) && !c.intake { self.pose = Pose2910::AlgaeStow; }
         // (scored: back to stowed once it's gone)
         if !self.coral && !self.algae && self.eject <= 0.0 && matches!(self.pose, Pose2910::Level(_) | Pose2910::Net | Pose2910::Processor | Pose2910::AlgaeStow) {
+            // (once it's backed off the REEF: folding the intake back at the REEF would hit what
+            // it just scored)
             self.gone += io.dt;
-            if self.gone > 0.3 { self.pose = Pose2910::Stow; }
+            if self.gone > 0.3 && (io.reef_gap > 0.8 || self.gone > 4.0) { self.pose = Pose2910::Stow; }
         } else { self.gone = 0.0; }
         if !c.intake && matches!(self.pose, Pose2910::Ground | Pose2910::Station | Pose2910::AlgaeGround) { self.pose = Pose2910::Stow; }
         // (carrying a CORAL the arm moves gentler, as the teams tune it, so it isn't flung out)
