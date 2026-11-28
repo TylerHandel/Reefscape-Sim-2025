@@ -35,7 +35,8 @@ fn main() {
             let p = b.translation();
             let js: Vec<String> = r.joints.iter().map(|j| format!("{}={:.2}", j.name, j.q)).collect();
             let lp = w.physics.bodies[w.pieces.last().unwrap().body].translation();
-            let lw = r.link_poses(r.pose(&w.physics))[2].inverse() * lp;
+            let wli: usize = std::env::var("WL").ok().and_then(|v| v.parse().ok()).unwrap_or(2);
+            let lw = r.link_poses(r.pose(&w.physics))[wli].inverse() * lp;
             if std::env::var("CONTACTS").is_ok() {
                 let track = if scene.starts_with("algae") || scene == "net" || scene == "processor" || scene == "groundalgae" { let wl = r.link_poses(r.pose(&w.physics))[2]; w.pieces.iter().filter(|p| p.kind == sim::pieces::Kind::Algae).min_by(|a, b| (wl.inverse() * w.physics.bodies[a.body].translation()).length().total_cmp(&(wl.inverse() * w.physics.bodies[b.body].translation()).length())).unwrap().body } else { w.pieces.last().unwrap().body };
                 let pb = &w.physics.bodies[track];
@@ -56,7 +57,7 @@ fn main() {
                     }
                 }
             }
-            let ax = r.link_poses(r.pose(&w.physics))[2].rotation.inverse() * (*w.physics.bodies[w.pieces.last().unwrap().body].rotation() * Vector::X);
+            let ax = r.link_poses(r.pose(&w.physics))[wli].rotation.inverse() * (*w.physics.bodies[w.pieces.last().unwrap().body].rotation() * Vector::X);
             println!("   last piece ({:.2},{:.2},{:.2}) wrist-local ({:.2},{:.2},{:.2}) axis ({:.2},{:.2},{:.2})", lp.x, lp.y, lp.z, lw.x, lw.y, lw.z, ax.x, ax.y, ax.z);
             if scene.starts_with("score") {
                 let (_, _, _, br) = w.field.reef(r.alliance);
