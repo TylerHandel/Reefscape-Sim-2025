@@ -149,7 +149,7 @@ const Z_SEAL: usize = 8;
 const ALGAE_LOW: f32 = 0.93;
 const ALGAE_HIGH: f32 = 1.32;
 use crate::pieces::ALGAE_R;
-/// The PROCESSOR (a heuristic: the robot stands 0.4 m off it): the ALGAE held low out in front, the
+/// The PROCESSOR (a heuristic: the robot stands 0.1 m off it): the ALGAE held low out in front, the
 /// wand at PROC_Q and the elevator at PROC_H; then flung, the wand swinging up and on while the
 /// elevator drops, so it's carried forward level, and let go at PROC_LET_GO, rolling in through the
 /// opening
@@ -352,6 +352,9 @@ impl Brain for Orbit {
     // (standing off the station as far as puts the folded-up intake's mouth under where one falls
     // out of the chute: it comes out end first and drops nearly straight down)
     fn station_gap(&self) -> f32 { 0.36 }
+    // (it drives up to the PROCESSOR's opening, 10 cm off, and rolls the ALGAE in: from the scene's
+    // 0.4 m the flick carried it in, then out again off the back)
+    fn processor_gap(&self) -> f32 { 0.1 }
     fn algae_back(&self, at: crate::robot::AlgaeAt) -> bool { at == crate::robot::AlgaeAt::Ground } // (off the carpet over its back; the NET and the PROCESSOR in front)
     fn standoff(&self) -> f32 {
         // (the CORAL stands off the cup's face as far as the wand reaches: the robot stands off the
