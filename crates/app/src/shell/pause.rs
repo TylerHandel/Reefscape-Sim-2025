@@ -43,10 +43,11 @@ fn despawn<C: Component>(mut commands: Commands, q: Query<Entity, With<C>>) {
     for e in &q { commands.entity(e).despawn(); }
 }
 
-/// Esc, or Menu (Start) while the match is on (before it and after it, Menu starts it: controls.rs)
+/// Esc, or View (Select) (Menu (Start) starts and restarts the match: controls.rs)
 fn pause(keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, sim: Res<Sim>, mut next: ResMut<NextState<Screen>>) {
     let live = matches!(sim.0.phase, Phase::Auto | Phase::Teleop);
-    if keys.just_pressed(KeyCode::Escape) || (live && pads.iter().any(|p| p.just_pressed(GamepadButton::Start))) {
+    let _ = live;
+    if keys.just_pressed(KeyCode::Escape) || pads.iter().any(|p| p.just_pressed(GamepadButton::Select)) {
         next.set(Screen::Paused);
     }
 }
@@ -95,10 +96,10 @@ fn pause_input(
     if controls.0 || controls.is_changed() { return }
     if nav.up && c.0 > 0 { c.0 -= 1; c.1 = true; }
     if nav.down && c.0 + 1 < PAUSE.len() { c.0 += 1; c.1 = true; }
-    let menu_button = pads.iter().any(|p| p.just_pressed(GamepadButton::Start));
+    let menu_button = pads.iter().any(|p| p.just_pressed(GamepadButton::Select));
     if (nav.back || menu_button) && !keys.just_pressed(KeyCode::Backspace) { next.set(Screen::Playing); return }
     if nav.ok || clicked {
-        // (the robot you're driving now: F1-F4 may have switched it)
+        // (the robot you're driving now)
         let team = sim.0.robots.first().map(|r| r.team).unwrap_or(settings.robot_key());
         let alliance = sim.0.robots.first().map(|r| r.alliance).unwrap_or(settings.alliance());
         match c.0 {
@@ -150,9 +151,9 @@ const CONTROLS: [(&str, &str, &str); 17] = [
     ("Cycle the camera", "D-pad left", "V"),
     ("Turn the camera around", "Right stick click", "T"),
     ("Climb", "Left stick click", "G"),
-    ("Switch robot (the match starts over)", "View (Select): next", "F1-F4"),
+    ("Change robot", "Pause menu, Main menu", "Esc, Main menu"),
     ("Start the match (once it's over: play again)", "Menu (Start)", "Enter"),
-    ("Restart the match", "Pause menu", "Enter (in a match)"),
+    ("Restart the match", "Menu (Start); during a match, hold it 1 s", "Enter"),
     ("Pause", "Menu (Start), in a match", "Esc"),
 ];
 

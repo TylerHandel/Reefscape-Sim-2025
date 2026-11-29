@@ -4,8 +4,8 @@ A native (Rust, Bevy, Rapier) FRC REEFSCAPE-style robot simulator with full phys
 are physical bodies, every roller is modeled, and the robots are their real mechanisms. See
 DESIGN.md for the rules it follows and the controls.
 
-    cargo run --release -p app            # play: the main menu, then a match (F1-F4 or Select
-                                          # switch robots; Esc or Menu pauses)
+    cargo run --release -p app            # play: the main menu, then a match (Esc or View
+                                          # pauses; Menu starts, hold it to restart)
     SCENE=intake cargo run --release -p sim --example scene   # a scripted check, headless
 
 Field data: the 2025 FRC game manual (section 5) and WPILib's welded-field AprilTag layout

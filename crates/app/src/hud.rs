@@ -1,6 +1,6 @@
 //! The HUD: a scoreboard at the top (each alliance's score and how it's made up: CORAL on each level,
 //! ALGAE in the NET and the PROCESSOR, LEAVE and BARGE points; the period and the time left in it),
-//! your robot at the bottom left (which one, the others F1-F4 picks, its mode, the level it's set to
+//! your robot at the bottom left (which one, its mode, the level it's set to
 //! and what it holds), and a banner before the match (Enter / START begins it) and after it (the
 //! result; Enter / START plays again).
 
@@ -21,9 +21,6 @@ impl Plugin for HudPlugin {
 /// a piece of text the HUD keeps up to date
 #[derive(Component, Clone, Copy, PartialEq)]
 enum Slot { Score(usize), Breakdown(usize), Phase, Clock, Robot, State, Banner }
-/// one of the robot picks (F1-F4), lit when it's yours
-#[derive(Component)]
-struct Pick(usize);
 #[derive(Component)]
 struct BannerBox;
 
@@ -52,10 +49,7 @@ fn spawn(mut commands: Commands) {
         p.spawn((Text::new(""), font(20.0), TextColor(TEXT), Slot::Robot));
         p.spawn((Text::new(""), font(17.0), TextColor(TEXT), Slot::State));
         p.spawn((Text::new(""), font(14.0), TextColor(DIM))).with_children(|t| {
-            for (i, r) in sim::robots::ALL.iter().enumerate() {
-                t.spawn((TextSpan::new(format!("F{} {}   ", i + 1, r.0)), font(14.0), TextColor(DIM), Pick(i)));
-            }
-            t.spawn((TextSpan::new("Enter: start or restart   Esc / Menu: pause"), font(14.0), TextColor(DIM)));
+            t.spawn((TextSpan::new("Enter / Menu: start or restart (hold Menu in a match)   Esc / View: pause"), font(14.0), TextColor(DIM)));
         });
     });
     // the banner, center: before the match and after it
@@ -77,7 +71,7 @@ fn side(row: &mut ChildSpawnerCommands, k: usize) {
 
 fn mmss(t: f32) -> String { let s = t.max(0.0).ceil() as i32; format!("{}:{:02}", s / 60, s % 60) }
 
-fn update(sim: Res<Sim>, you: Res<You>, modes: Res<Modes>, mut texts: Query<(&Slot, &mut Text, &mut TextColor)>, mut picks: Query<(&Pick, &mut TextColor), Without<Slot>>, mut banner: Query<&mut Node, With<BannerBox>>) {
+fn update(sim: Res<Sim>, you: Res<You>, modes: Res<Modes>, mut texts: Query<(&Slot, &mut Text, &mut TextColor)>, mut banner: Query<&mut Node, With<BannerBox>>) {
     let w = &sim.0;
     let s = &w.score;
     let (phase, left) = match w.phase {
@@ -135,8 +129,6 @@ fn update(sim: Res<Sim>, you: Res<You>, modes: Res<Modes>, mut texts: Query<(&Sl
         };
         if t.0 != text { t.0 = text; }
     }
-    let mine = r.and_then(|r| sim::robots::ALL.iter().position(|a| a.0 == r.team));
-    for (p, mut col) in &mut picks { col.0 = if Some(p.0) == mine { LIT } else { DIM }; }
     let show = matches!(w.phase, Phase::Pre | Phase::Done);
     for mut n in &mut banner { let d = if show { Display::Flex } else { Display::None }; if n.display != d { n.display = d; } }
 }
