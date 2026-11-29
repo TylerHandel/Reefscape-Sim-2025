@@ -446,6 +446,9 @@ impl Brain for Citrus {
     fn level(&self) -> u8 { self.level }
     fn wants_coral(&self) -> bool { !self.coral && !self.indexed }
     fn scores_back(&self) -> bool { true }
+    // (the ALGAE off the carpet with the ground intake at its back, and spat out of the back into
+    // the PROCESSOR; into the NET forward, over its front)
+    fn algae_back(&self, at: crate::robot::AlgaeAt) -> bool { at != crate::robot::AlgaeAt::Net }
     // (close, so one sliding off the chute drops in over the intake into the tray; at 7 cm, in the
     // middle of a run of gaps that work. GAP sets it, to measure others)
     fn station_gap(&self) -> f32 { std::env::var("GAP").ok().and_then(|x| x.parse().ok()).unwrap_or(0.07) }

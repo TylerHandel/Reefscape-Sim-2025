@@ -334,10 +334,14 @@ impl Brain for Taiyaki {
     fn level(&self) -> u8 { self.level }
     fn wants_coral(&self) -> bool { !self.coral && !self.indexed }
     fn scores_back(&self) -> bool { true }
+    // (the ALGAE off the carpet, into the NET and the PROCESSOR, all with its back, as the REEF's)
+    fn algae_back(&self, _at: crate::robot::AlgaeAt) -> bool { true }
+    // (the squish wheels off to the side of its end effector: the ALGAE that far off its middle)
+    fn algae_side(&self) -> f32 { ALGAE_AT[2] }
     fn standoff(&self) -> f32 {
         // (for a REEF ALGAE, their pickup pose: the robot's middle 21.5 in out from the face (and, in
         // their code, 15 in to the side of a BRANCH, the squish wheels being off to the side of its
-        // end effector: align() has no way to stand it off to the side))
+        // end effector: algae_side))
         if !self.coral && matches!(self.pose, Pose5940::AlgaeReef(_)) { return (21.5 * crate::field::IN - HALF - crate::robot::BUMPER_T).max(0.0); }
         // (its pivot is where it is: the robot stands off the face as far as puts the CORAL there)
         let (q, x, _) = level_aim(self.level);

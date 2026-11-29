@@ -4,23 +4,71 @@
 //!     intaking, and stops once it holds it;
 //!   - "station": the robot drives to its nearer CORAL STATION, backs up to it and intakes;
 //!   - "score<L>": as "intake", then auto-aligns to its REEF's left BRANCH, raises to L<L> and scores;
-//!   - "algae<low|high>": auto-aligns to the REEF's nearest face and takes its ALGAE.
+//!   - "algae<low|high>": auto-aligns to the REEF's nearest face and takes its ALGAE, then backs
+//!     off the REEF with it;
+//!   - "groundalgae": an ALGAE on the carpet ahead, taken with the end the robot takes one with;
+//!   - "net", "processor": as "groundalgae" (or, START=reef, as "algae<low|high>" with whichever
+//!     ALGAE is on the nearest face, for a robot that doesn't take one off the carpet), then to the
+//!     NET or the PROCESSOR with the end it scores one with, and scores it.
 
 use rapier3d::math::{Pose, Rotation, Vector};
 
 use crate::pieces::{self, Kind, Piece};
-use crate::robot::Command;
+use crate::robot::{AlgaeAt, Command};
 use crate::world::{Scored, World};
 
-pub struct Script { pub name: String, pub angle: f32, phase: u8, t0: f32 }
+pub struct Script {
+    pub name: String, pub angle: f32,
+    /// "net" and "processor": start with a REEF ALGAE (START=reef) instead of one off the carpet
+    pub from_reef: bool,
+    phase: u8, t0: f32,
+}
 
 impl Script {
-    pub fn new(name: &str, angle: f32) -> Self { Script { name: name.to_string(), angle, phase: 0, t0: 0.0 } }
+    pub fn new(name: &str, angle: f32) -> Self {
+        let from_reef = std::env::var("START").is_ok_and(|v| v == "reef");
+        Script { name: name.to_string(), angle, from_reef, phase: 0, t0: 0.0 }
+    }
 
     /// what the scene starts with
     pub fn setup(&self, w: &mut World, ri: usize) {
         if self.name == "intake" || self.name.starts_with("score") || self.name.starts_with("raise") { coral_ahead(w, ri, 1.25, self.angle); }
-        if self.name == "groundalgae" || self.name == "net" || self.name == "processor" { algae_ahead(w, ri, 1.4); }
+        if self.name == "groundalgae" || ((self.name == "net" || self.name == "processor") && !self.from_reef) { algae_ahead(w, ri, 1.4); }
+    }
+
+    /// From the REEF's nearest face: lined up on its ALGAE, taken at its level (`high`: the scene's
+    /// choice; None, whichever is there), then backed off the REEF, the way the score scenes back off
+    /// (away from it with the end that faced it) until it's clear of it. Whether it's done (clear).
+    fn reef_algae(&mut self, w: &World, ri: usize, cam_right: Vector, high: Option<bool>, c: &mut Command) -> bool {
+        let t = w.time;
+        let r = &w.robots[ri];
+        let b = &w.physics.bodies[r.body];
+        let fwd = *b.rotation() * Vector::X;
+        let algae = r.brain.holding().1;
+        // (taking it: lined up; once it's had it, backing off)
+        if self.phase == 0 {
+            let high = high.unwrap_or_else(|| {
+                let p = b.translation();
+                let (_, _, faces, _) = w.field.reef(r.alliance);
+                let face = faces.iter().min_by(|a, b| (a.mid - p).length().total_cmp(&(b.mid - p).length())).unwrap();
+                w.pieces.iter().filter(|q| q.kind == Kind::Algae).map(|q| w.physics.bodies[q.body].translation())
+                    .min_by(|a, b| (*a - face.mid).length().total_cmp(&(*b - face.mid).length())).is_some_and(|q| q.y > 1.1)
+            });
+            c.level = Some(if high { 3 } else { 2 });
+            self.phase = 1;
+        }
+        if self.phase == 1 && algae { self.phase = 2; self.t0 = t; }
+        if self.phase == 1 {
+            let (vx, vz, w_) = w.align(ri, cam_right, true);
+            c.vx = vx; c.vz = vz; c.omega = w_;
+            return false;
+        }
+        // (back for one that faced it with its front, forward for its back; stopped once it's a
+        // meter off it, its ALGAE held)
+        let away = if r.brain.scores_back() { 1.0 } else { -1.0 };
+        if r.reef_gap < 1.0 && self.phase == 2 { c.vx = away * fwd.x * 0.8; c.vz = away * fwd.z * 0.8; c.omega = 0.0; return false; }
+        self.phase = self.phase.max(3);
+        true
     }
 
     /// the scripted driver's command at time t
@@ -88,40 +136,53 @@ impl Script {
             }
             s if s.starts_with("algae") => {
                 let high = s.ends_with("high");
-                let (vx, vz, w_) = w.align(ri, cam_right, true);
-                c.vx = vx; c.vz = vz; c.omega = w_;
-                if !algae && self.phase == 0 { c.level = Some(if high { 3 } else { 2 }); self.phase = 1; }
-                if algae { c.vx = -fwd.x * 0.8; c.vz = -fwd.z * 0.8; c.omega = 0.0; }
+                self.reef_algae(w, ri, cam_right, Some(high), &mut c);
             }
             "groundalgae" | "net" | "processor" => {
                 c.algae_mode = true;
-                if self.phase == 0 {
+                // (phases: below 10 taking it (the REEF's in reef_algae), 10 to the NET or the
+                // PROCESSOR, 11 there and set (at the NET, then up to the BARGE), 13 scoring, kept
+                // there)
+                if self.phase < 10 && self.from_reef && self.name != "groundalgae" {
+                    c.algae_mode = false;
+                    if self.reef_algae(w, ri, cam_right, None, &mut c) { self.phase = 10; self.t0 = t; }
+                } else if self.phase < 10 {
                     c.intake = !algae;
-                    if t > 0.6 && !algae { c.vx = fwd.x * 0.6; c.vz = fwd.z * 0.6; }
-                    if algae && self.name != "groundalgae" { self.phase = 1; self.t0 = t; }
+                    // (with the end it takes one off the carpet with: its back turned to it first)
+                    if r.brain.algae_back(AlgaeAt::Ground) {
+                        if !algae {
+                            let ball = w.pieces.iter().rev().find(|q| q.kind == Kind::Algae).map(|q| w.physics.bodies[q.body].translation()).unwrap_or(p);
+                            let to = Vector::new(ball.x - p.x, 0.0, ball.z - p.z).normalize_or_zero();
+                            face_yaw(&mut c, -to);
+                            if t > 0.6 && fwd.dot(to) < -0.98 { c.vx = -fwd.x * 0.6; c.vz = -fwd.z * 0.6; }
+                        }
+                    } else if t > 0.6 && !algae { c.vx = fwd.x * 0.6; c.vz = fwd.z * 0.6; }
+                    if algae && self.name != "groundalgae" { self.phase = 10; self.t0 = t; }
                 } else {
-                    // (to the NET from our side of the BARGE, or backed up to the PROCESSOR)
-                    let (spot, face) = if self.name == "net" {
+                    // (to the NET from our side of the BARGE, or to the PROCESSOR, with the end it
+                    // puts one in with)
+                    let (spot, face, back) = if self.name == "net" {
                         let (_, mid, _) = w.field.nets.iter().find(|n| n.0 == r.alliance).copied().unwrap();
                         let toward = if mid.x > p.x { Vector::X } else { -Vector::X };
-                        (mid - toward * (crate::field::barge::DEPTH / 2.0 + r.half_l + crate::robot::BUMPER_T + 0.5), toward)
+                        (mid - toward * (crate::field::barge::DEPTH / 2.0 + r.half_l + crate::robot::BUMPER_T + 0.5), toward, r.brain.algae_back(AlgaeAt::Net))
                     } else {
                         // (its `out` is the way an ALGAE goes through it, off the field)
                         let (_, mid, out) = w.field.processors.iter().find(|n| n.0 == r.alliance).copied().unwrap();
-                        (mid - out * (r.half_l + crate::robot::BUMPER_T + 0.4), out)
+                        (mid - out * (r.half_l + crate::robot::BUMPER_T + r.brain.processor_gap()), out, r.brain.algae_back(AlgaeAt::Processor))
                     };
-                    face_yaw(&mut c, face);
+                    face_yaw(&mut c, if back { -face } else { face });
                     drive(&mut c, Vector::new(spot.x, 0.0, spot.z), 3.0);
                     let there = Vector::new(spot.x - p.x, 0.0, spot.z - p.z).length() < 0.05;
-                    if self.phase == 1 && there { c.level = Some(if self.name == "net" { 4 } else { 1 }); self.phase = 2; self.t0 = t; }
-                    // (at the NET: raised, then up to the BARGE, the ALGAE over the NET)
-                    if self.phase >= 2 && self.name == "net" && t > self.t0 + 1.6 {
+                    if self.phase == 10 && there { c.level = Some(if self.name == "net" { 4 } else { 1 }); self.phase = 11; self.t0 = t; }
+                    // (at the NET: raised, then up to the BARGE, the ALGAE over the NET, and kept there
+                    // while it shoots)
+                    if self.name == "net" && ((self.phase == 11 && t > self.t0 + 1.6) || self.phase == 13) {
                         let close = spot + face * 0.25;
                         c.vx = 0.0; c.vz = 0.0;
                         drive(&mut c, Vector::new(close.x, 0.0, close.z), 1.0);
-                        if self.phase == 2 && Vector::new(close.x - p.x, 0.0, close.z - p.z).length() < 0.05 { self.phase = 3; self.t0 = t; }
-                    } else if self.phase == 2 && t > self.t0 + 1.6 { self.phase = 3; self.t0 = t; }
-                    if self.phase == 3 { c.score = t < self.t0 + 0.4; }
+                        if self.phase == 11 && Vector::new(close.x - p.x, 0.0, close.z - p.z).length() < 0.05 { self.phase = 13; self.t0 = t; }
+                    } else if self.phase == 11 && t > self.t0 + 1.6 { self.phase = 13; self.t0 = t; }
+                    if self.phase == 13 { c.score = t < self.t0 + 0.4; }
                 }
             }
             _ => {}

@@ -23,6 +23,10 @@ pub const BUMPER_T: f32 = 3.25 * IN;
 pub const BUMPER_Y0: f32 = 0.5 * IN;
 pub const BUMPER_Y1: f32 = 5.5 * IN;
 
+/// how hard a mechanism can press a pinned ALGAE before its motors stall (N): about what squashes
+/// one most of the way to its core under a flat plate (AndyMark's 45 lb plate, 200 N, took 94 mm)
+pub const ALGAE_STALL: f32 = 150.0;
+
 /// What drives a joint
 #[derive(Debug, Clone, Copy)]
 pub enum JointKind { Slide(Vector), Turn(Vector) }
@@ -96,6 +100,10 @@ pub struct Zone {
     pub ends: bool,
 }
 
+/// Where an ALGAE is taken or put, as `Brain::algae_back` is asked about
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlgaeAt { Ground, Net, Processor }
+
 /// What the driver (or an auto) asks for this step
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Command {
@@ -157,6 +165,14 @@ pub trait Brain: Send + Sync {
     /// how far off a CORAL station its bumpers sit to take one from the chute (m): close, for one
     /// that takes it in its top; back, for one that catches it in a ground intake
     fn station_gap(&self) -> f32 { 0.03 }
+    /// which end it takes an ALGAE off the carpet with, or puts one into the NET or the PROCESSOR
+    /// with: its back (true) or its front (its REEF ALGAE: the end `scores_back` says)
+    fn algae_back(&self, _at: AlgaeAt) -> bool { false }
+    /// where across its width it takes a REEF ALGAE: how far to its right (m, its +z) of its middle
+    /// the ALGAE is once it has it; auto-align lines that up with the face's middle
+    fn algae_side(&self) -> f32 { 0.0 }
+    /// how far off the PROCESSOR's wall its bumpers stop to put an ALGAE through it (m)
+    fn processor_gap(&self) -> f32 { 0.4 }
 }
 
 /// How a robot is built: its frame, its drive, and its mechanisms (made by a team module)
@@ -197,8 +213,10 @@ pub struct Robot {
     pub enabled: bool,
     pub near_station: bool,
     pub reef_gap: f32,
-    /// how deep a pinned piece was pressed into one of its links last step (m, negative)
+    /// how deep a pinned piece was pressed into one of its links last step (m, negative), and how
+    /// hard its links pressed a pinned ALGAE (N)
     pub crush: f32,
+    pub squeeze: f32,
     /// pieces held to suction cups: the cup, the piece's body, the joint holding it
     pub held: Vec<(ColliderHandle, RigidBodyHandle, ImpulseJointHandle)>,
     /// the colliders of each link (for drawing)
@@ -318,7 +336,7 @@ impl Robot {
         Robot {
             team: b.team, name: b.name, alliance, body, half_l: hl, half_w: hw, swerve, max_speed: b.max_speed, max_omega: b.max_omega,
             joints, links, rollers: rollers_v, zones: b.zones, seen: vec![Vec::new(); n], speeds: Vec::new(), brain: b.brain,
-            cmd: Command::default(), enabled: false, near_station: false, reef_gap: 9.0, crush: 0.0, held: Vec::new(), link_colliders, chassis_colliders, wheel_bodies, wheels,
+            cmd: Command::default(), enabled: false, near_station: false, reef_gap: 9.0, crush: 0.0, squeeze: 0.0, held: Vec::new(), link_colliders, chassis_colliders, wheel_bodies, wheels,
         }
     }
 
@@ -359,27 +377,47 @@ impl Robot {
         }
     }
 
-    /// Each link's pose for the chassis at `chassis` (world)
     /// A mechanism stalls rather than crush a piece: its motors can only push so hard, so where
     /// a link would drive a piece deep into it (pinned against the field or the robot), the joints
-    /// stop where they were this step.
-    pub fn stall(&mut self, physics: &PhysicsWorld, pieces: &[crate::pieces::Piece]) {
+    /// stop where they were this step. A CORAL is rigid: how deep it's pressed into the link says
+    /// how hard. An ALGAE is soft (algae.rs): it's how hard its patches against the link's rigid
+    /// parts press it, past ALGAE_STALL; its rigid core, once a link reaches it, as a CORAL.
+    pub fn stall(&mut self, physics: &PhysicsWorld, pieces: &[crate::pieces::Piece], soft: &crate::algae::Soft) {
         let mut crush = false;
         let mut deepest = 0.0f32;
+        let mut hardest = 0.0f32;
+        let rigid = |c: ColliderHandle| !self.rollers.iter().any(|r| r.collider == c);
+        let fixed = |c: ColliderHandle| physics.colliders.get(c).and_then(|o| o.parent()).is_some_and(|b| physics.bodies[b].is_fixed());
+        // (an ALGAE: pinned when it's pressed on the field too; how hard the links press it, all
+        // their rigid parts' patches on it together)
+        for p in pieces.iter().filter(|p| p.kind == crate::pieces::Kind::Algae) {
+            let patches = soft.patches(p.body);
+            if !patches.iter().any(|q| q.force > 1.0 && fixed(q.other)) { continue }
+            let press: f32 = patches.iter().filter(|q| rigid(q.other) && self.link_colliders.iter().any(|cs| cs.contains(&q.other))).map(|q| q.force).sum();
+            hardest = hardest.max(press);
+            // (pressing it harder than last step: backing off, or holding, is free)
+            if press > ALGAE_STALL && press > self.squeeze + 0.5 {
+                if std::env::var("STALLDBG").is_ok() { eprintln!("stall: ALGAE {:?} pressed {:.0} N by the links", p.body.into_raw_parts().0, press); }
+                crush = true;
+            }
+        }
         'all: for cols in &self.link_colliders {
             for &c in cols {
                 // (its rigid parts: a roller gives on its own spring)
-                if self.rollers.iter().any(|r| r.collider == c) { continue }
+                if !rigid(c) { continue }
                 for pair in physics.narrow_phase.contact_pairs_with(c) {
                     if !pair.has_any_active_contact() { continue }
                     let other = if pair.collider1 == c { pair.collider2 } else { pair.collider1 };
-                    let Some(ob) = physics.colliders.get(other).and_then(|o| o.parent()) else { continue };
+                    let Some(oc) = physics.colliders.get(other) else { continue };
+                    // (an ALGAE's shell is soft, its press counted above: only its core is rigid)
+                    if oc.user_data == crate::algae::SHELL { continue }
+                    let Some(ob) = oc.parent() else { continue };
                     if !pieces.iter().any(|p| p.body == ob) { continue }
                     // (pinned: the piece is also against the field)
                     let pinned = physics.bodies[ob].colliders().iter().any(|&pc| physics.narrow_phase.contact_pairs_with(pc).any(|q| {
                         let o = if q.collider1 == pc { q.collider2 } else { q.collider1 };
-                        q.has_any_active_contact() && physics.colliders.get(o).and_then(|o| o.parent()).is_some_and(|b| physics.bodies[b].is_fixed())
-                    }));
+                        q.has_any_active_contact() && fixed(o)
+                    })) || soft.patches(ob).iter().any(|q| q.force > 1.0 && fixed(q.other));
                     if !pinned { continue }
                     let depth = pair.manifolds().iter().flat_map(|m| m.points.iter().map(|p| p.dist)).fold(0.0f32, f32::min);
                     deepest = deepest.min(depth);
@@ -392,9 +430,11 @@ impl Robot {
             }
         }
         self.crush = deepest;
+        self.squeeze = hardest;
         if crush { for j in &mut self.joints { j.q = j.prev; j.v = 0.0; } }
     }
 
+    /// Each link's pose for the chassis at `chassis` (world)
     pub fn link_poses(&self, chassis: Pose) -> Vec<Pose> {
         let mut out: Vec<Pose> = Vec::with_capacity(self.joints.len());
         for j in &self.joints {
