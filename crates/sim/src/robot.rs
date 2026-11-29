@@ -23,9 +23,10 @@ pub const BUMPER_T: f32 = 3.25 * IN;
 pub const BUMPER_Y0: f32 = 0.5 * IN;
 pub const BUMPER_Y1: f32 = 5.5 * IN;
 
-/// how hard a mechanism can press a pinned ALGAE before its motors stall (N): about what squashes
-/// one most of the way to its core under a flat plate (AndyMark's 45 lb plate, 200 N, took 94 mm)
-pub const ALGAE_STALL: f32 = 150.0;
+/// how hard a mechanism can press a pinned ALGAE before its motors stall (N): a little past what
+/// squashes one by a flat plate's worth (AndyMark's 45 lb plate, 200 N, took 94 mm), now that a
+/// bar or a wheel pressing it carries the air over its dent too (algae.rs) and reaches that sooner
+pub const ALGAE_STALL: f32 = 250.0;
 
 /// What drives a joint
 #[derive(Debug, Clone, Copy)]
