@@ -53,23 +53,23 @@ Driving as in MoSimulator / FRSim (left stick translate field-relative, right st
 | D-pad left | Cycle the camera |
 | Left stick press | Climb |
 | Right stick press | Swap the camera's orientation |
-| Select (Back) / F1-F4 | Switch robot (next / 2910, 5940, 1678, 1690); the match starts over |
-| Start / Enter | Start the match (robots disabled until then); once it's over, start it over with the same robot. While it's on, Enter starts it over and Start (the Menu button) pauses |
+| Select (View) | Pause menu (resume, restart, controls, main menu: where the robot is chosen) |
+| Start (Menu) / Enter | Start the match (robots disabled until then); once it's over, start it over with the same robot. While it's on, Enter starts it over, and so does Menu held 1 s |
 
 Robots built for it can take a CORAL while holding an ALGAE.
 
-Start isn't in the original spec: it was free, so it starts (and restarts) the match. With the pause menu, Start
-pauses a match that's on (the pause menu's Restart match starts it over); before the match and after
-it, it still starts it.
+Start (Menu) and Select (View) aren't in the original spec; the user chose them: Menu starts the match and
+restarts it (held a second while it's on, so a brush of it doesn't throw a match away), View opens the
+pause menu, where Main menu leads to choosing a robot.
 
 Menu and pause bindings (on top of the table, only where they're free):
 
 | Input | Action |
 | --- | --- |
-| Esc (keyboard) / Start (Menu button, while the match is on) | Pause: Resume, Restart match, Controls, Main menu |
+| Esc (keyboard) / Select (View) | Pause: Resume, Restart match, Controls, Main menu |
 | In a menu: D-pad / left stick, arrows / WASD | Move; left / right change a setting or the robot |
 | In a menu: A / Enter / Space | Choose |
-| In a menu: B / Esc / Backspace | Back (in the pause menu: resume; Start resumes too) |
+| In a menu: B / Esc / Backspace | Back (in the pause menu: resume; View resumes too) |
 | Mouse | Hover focuses, click acts |
 
 ## The game around the match

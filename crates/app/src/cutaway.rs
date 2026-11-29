@@ -9,13 +9,23 @@
 //! them: Overhead, or a Chase under it) and each REEF's solid column and base (from behind it):
 //! those only fade to a ghost, so you still see where they are.
 //!
-//! A per-entity fade: each faded part gets its own copy of its material, blended while it fades and
-//! hidden when it's gone. (REEF_SHOT_CUT=1: the end nearest the camera cut away regardless.)
+//! How it fades: the field's worn materials (look/materials.rs FieldMats: the dressing's ALLIANCE
+//! WALLS, CORAL STATIONS, guardrails, from Medium graphics up) drop their fragments in a fine
+//! ordered pattern past a plane across the field, END_BAND in from the wall, through their shader's
+//! `cut` and `eye` (assets/shaders/worn.wesl; the main view only, so shadows stay), as REBUILT's do.
+//! What's drawn in plain materials (view.rs's ALLIANCE WALL panels; everything on Low) gets its own
+//! copy of its material, blended while it fades and hidden when it's gone; the REEFS' and BARGE's
+//! parts a copy of theirs per REEF / BARGE. (REEF_SHOT_CUT=1: the end nearest the camera cut away
+//! regardless.)
 
 use bevy::prelude::*;
 use sim::field::{barge, reef, Alliance, HL, HW, WALL_H};
 
+use std::collections::HashMap;
+
 use crate::cam::{Rig, DS_BASE_H, DS_W};
+use crate::look::gfx::Gfx;
+use crate::look::materials::{FieldMats, WornMaterial};
 use crate::view::ColliderView;
 use crate::Sim;
 
@@ -25,6 +35,9 @@ const FADE_START: f32 = 0.35;
 const FADE_END: f32 = 0.1;
 /// how fast it follows (1/s)
 const RATE: f32 = 6.0;
+/// what fades with an end: from this far in front of its wall's face back (the CORAL STATIONS reach
+/// 1.75 m in)
+const END_BAND: f32 = 1.95;
 
 pub struct CutawayPlugin;
 
@@ -47,7 +60,9 @@ impl Group {
 
 /// A faded part: its own material, and how it was
 #[derive(Component)]
-pub struct Fader { pub group: Group, mat: Handle<StandardMaterial>, alpha: f32, mode: AlphaMode }
+pub struct Fader { pub group: Group, mat: FadeMat, alpha: f32, mode: AlphaMode }
+/// its copy of its material
+enum FadeMat { Plain(Handle<StandardMaterial>), Worn(Handle<WornMaterial>) }
 
 /// a stretch of an end's solid part, seen from above (world x, z; a to b) and its top
 struct Span { a: Vec2, b: Vec2, h: f32 }
@@ -60,6 +75,10 @@ pub struct Cutaway {
     pub fade: [f32; 5],
     sent: [f32; 5],
     frame: u32,
+    /// the worn materials' copies for a REEF or the BARGE (group, the original)
+    worn: HashMap<(usize, AssetId<WornMaterial>), Handle<WornMaterial>>,
+    /// what the field's worn materials were last told: fade, which end
+    sent_cut: (f32, f32),
 }
 
 impl Cutaway {
@@ -146,53 +165,79 @@ fn ramp(hit: impl Fn(f32) -> bool) -> f32 {
     (0..n).filter(|&k| hit(FADE_START - (FADE_START - FADE_END) * k as f32 / (n - 1) as f32)).count() as f32 / n as f32
 }
 
-/// Newly drawn field parts: which group each fades with (each gets its own material copy). The
-/// colliders' shapes (view.rs ColliderView) by their collider, anything else drawn on its own (the
-/// ALLIANCE WALLS' panels) by where its mesh is.
+/// Newly drawn field parts: which group each fades with. The colliders' shapes (view.rs
+/// ColliderView) by their collider, anything else drawn on its own at the root (view.rs's ALLIANCE
+/// WALL panels) by where its mesh is. Those in plain materials get their own copy; worn ones (the
+/// dressing's, Medium up) only for a REEF or the BARGE: an end's go with FieldMats' cut.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn adopt(
     mut commands: Commands,
-    added: Query<(Entity, &ColliderView, &MeshMaterial3d<StandardMaterial>), Added<ColliderView>>,
-    plain: Query<(Entity, &Mesh3d, &Transform, &MeshMaterial3d<StandardMaterial>), (Added<Mesh3d>, Without<ColliderView>, Without<crate::view::PieceView>, Without<crate::view::PartView>, Without<ChildOf>)>,
+    plain_cols: Query<(Entity, &ColliderView, &MeshMaterial3d<StandardMaterial>), (Added<ColliderView>, Without<Fader>)>,
+    worn_cols: Query<(Entity, &ColliderView, &MeshMaterial3d<WornMaterial>), (Added<MeshMaterial3d<WornMaterial>>, Without<Fader>)>,
+    plain: Query<(Entity, &Mesh3d, &Transform, &MeshMaterial3d<StandardMaterial>), (Added<Mesh3d>, Without<ColliderView>, Without<crate::view::PieceView>, Without<crate::view::PartView>, Without<ChildOf>, Without<Fader>)>,
     sim: Res<Sim>,
+    gfx: Res<Gfx>,
     mut cut: ResMut<Cutaway>,
     mut mats: ResMut<Assets<StandardMaterial>>,
+    mut worn: ResMut<Assets<WornMaterial>>,
     meshes: Res<Assets<Mesh>>,
 ) {
-    if added.is_empty() && plain.is_empty() { return }
+    if plain_cols.is_empty() && worn_cols.is_empty() && plain.is_empty() { return }
     let w = &sim.0;
     cut.build(&w.field);
     cut.sent = [-1.0; 5];
-    let mut fader = |e: Entity, group: Group, src: &Handle<StandardMaterial>| {
-        let m = mats.get(src).cloned().unwrap_or_default();
-        let (alpha, mode) = (m.base_color.alpha(), m.alpha_mode);
-        let h = mats.add(m);
-        commands.entity(e).insert((Fader { group, mat: h.clone(), alpha, mode }, MeshMaterial3d(h)));
-    };
     let end = |mid: Vec3, lo: Vec3, hi: Vec3| (mid.x.abs() > HL - 2.0 && hi.x - lo.x < 3.0 && lo.y < 3.0).then_some(if mid.x < 0.0 { Group::BlueEnd } else { Group::RedEnd });
-    for (e, v, m) in &added {
-        let Some(c) = w.physics.colliders.get(v.0) else { continue };
-        let Some(parent) = c.parent() else { continue };
+    // which group a field collider fades with
+    let group_of = |v: &ColliderView| -> Option<Group> {
+        let c = w.physics.colliders.get(v.0)?;
+        let parent = c.parent()?;
         let cage = w.field.cage_bodies.contains(&parent);
-        if parent != w.field.fixed && !cage { continue }
+        if parent != w.field.fixed && !cage { return None }
         let bb = c.compute_aabb();
         let (lo, hi) = (Vec3::from(bb.mins), Vec3::from(bb.maxs));
         let mid = (lo + hi) / 2.0;
-        let group = if cage || ((mid.x - (barge::FX - HL)).abs() < 0.8 && hi.y > 1.0) {
-            Group::Barge
-        } else if let Some(g) = end(mid, lo, hi) {
-            g
-        } else if let Some((a, _, _, _)) = w.field.reefs.iter().find(|(_, o, _, _)| Vec2::new(mid.x - o.x, mid.z - o.z).length() < reef::TIP_R + 0.2) {
-            if *a == Alliance::Blue { Group::BlueReef } else { Group::RedReef }
-        } else { continue };
-        fader(e, group, &m.0);
+        if cage || ((mid.x - (barge::FX - HL)).abs() < 0.8 && hi.y > 1.0) { return Some(Group::Barge) }
+        if let Some(g) = end(mid, lo, hi) { return Some(g) }
+        let (a, _, _, _) = w.field.reefs.iter().find(|(_, o, _, _)| Vec2::new(mid.x - o.x, mid.z - o.z).length() < reef::TIP_R + 0.2)?;
+        Some(if *a == Alliance::Blue { Group::BlueReef } else { Group::RedReef })
+    };
+    let mut plain_fader = |e: Entity, group: Group, src: &Handle<StandardMaterial>| {
+        let m = mats.get(src).cloned().unwrap_or_default();
+        let (alpha, mode) = (m.base_color.alpha(), m.alpha_mode);
+        let h = mats.add(m);
+        commands.entity(e).insert((Fader { group, mat: FadeMat::Plain(h.clone()), alpha, mode }, MeshMaterial3d(h)));
+    };
+    // (the dressing swaps the colliders' plain materials for worn ones from Medium up: those are
+    // taken as they come, below)
+    if !gfx.arena() {
+        for (e, v, m) in &plain_cols {
+            if let Some(g) = group_of(v) { plain_fader(e, g, &m.0); }
+        }
     }
     for (e, mesh, t, m) in &plain {
         let Some(bb) = meshes.get(&mesh.0).and_then(bevy::camera::primitives::MeshAabb::get_aabb) else { continue };
         let (c, h) = (t.transform_point(Vec3::from(bb.center)), Vec3::from(bb.half_extents) * t.scale.abs());
         // (turned: the box round it, roughly)
         let h = if t.rotation.is_near_identity() { h } else { Vec3::splat(h.max_element()) };
-        if let Some(g) = end(c, c - h, c + h) { fader(e, g, &m.0); }
+        if let Some(g) = end(c, c - h, c + h) { plain_fader(e, g, &m.0); }
+    }
+    for (e, v, m) in &worn_cols {
+        let Some(g) = group_of(v) else { continue };
+        if matches!(g, Group::BlueEnd | Group::RedEnd) { continue }
+        let key = (g.i(), m.0.id());
+        let h = match cut.worn.get(&key) {
+            Some(h) => h.clone(),
+            None => {
+                let Some(src) = worn.get(&m.0).cloned() else { continue };
+                let h = worn.add(src);
+                cut.worn.insert(key, h.clone());
+                h
+            }
+        };
+        // (a copy shared by the group's parts, maybe faded now: how it was is the original's)
+        let Some(orig) = worn.get(&m.0) else { continue };
+        let (alpha, mode) = (orig.base.base_color.alpha(), orig.base.alpha_mode);
+        commands.entity(e).insert((Fader { group: g, mat: FadeMat::Worn(h.clone()), alpha, mode }, MeshMaterial3d(h)));
     }
 }
 
@@ -202,6 +247,8 @@ fn update(
     sim: Res<Sim>,
     time: Res<Time>,
     mut mats: ResMut<Assets<StandardMaterial>>,
+    mut worn: ResMut<Assets<WornMaterial>>,
+    field: Res<FieldMats>,
     mut faders: Query<(&Fader, &mut Visibility)>,
 ) {
     let w = &sim.0;
@@ -237,6 +284,20 @@ fn update(
         if *f < 0.01 && wt == 0.0 { *f = 0.0; }
         if *f > 0.99 && wt == 1.0 { *f = 1.0; }
     }
+    // the ends' worn parts: cut away past a plane across the field (one end at a time: the more
+    // faded one), told only while it's fading; their eye, which pass is the camera's, each frame
+    // while it's out
+    let (k, f) = if cut.fade[0] >= cut.fade[1] { (0, cut.fade[0]) } else { (1, cut.fade[1]) };
+    let side = if k == 0 { -1.0 } else { 1.0 };
+    if f > 0.0 || cut.sent_cut.0 != 0.0 {
+        cut.sent_cut = (f, side);
+        let v = Vec4::new(f, side, HL - END_BAND, 0.0);
+        let eye = rig.pos.extend(1.0);
+        for h in &field.mats {
+            // (w: a clear part's scratches, kept)
+            if let Some(mut m) = worn.get_mut(h) { m.extension.cut = v.with_w(m.extension.cut.w); m.extension.eye = eye; }
+        }
+    }
     // (the materials told only when a fade's changed)
     let changed: Vec<bool> = (0..5).map(|g| (cut.fade[g] - cut.sent[g]).abs() > 1e-3 || (cut.fade[g] == 0.0) != (cut.sent[g] == 0.0)).collect();
     if !changed.iter().any(|c| *c) { return }
@@ -247,9 +308,10 @@ fn update(
         let a = fd.alpha * (1.0 - f);
         let v = if a < 0.01 { Visibility::Hidden } else { Visibility::Inherited };
         if *vis != v { *vis = v; }
-        if let Some(mut m) = mats.get_mut(&fd.mat) {
-            m.base_color.set_alpha(a);
-            m.alpha_mode = if f > 0.0 && matches!(fd.mode, AlphaMode::Opaque | AlphaMode::Mask(_)) { AlphaMode::Blend } else { fd.mode };
+        let mode = if f > 0.0 && matches!(fd.mode, AlphaMode::Opaque | AlphaMode::Mask(_)) { AlphaMode::Blend } else { fd.mode };
+        match &fd.mat {
+            FadeMat::Plain(h) => if let Some(mut m) = mats.get_mut(h) { m.base_color.set_alpha(a); m.alpha_mode = mode; },
+            FadeMat::Worn(h) => if let Some(mut m) = worn.get_mut(h) { m.base.base_color.set_alpha(a); m.base.alpha_mode = mode; },
         }
     }
     for g in 0..5 { if changed[g] { cut.sent[g] = cut.fade[g]; } }

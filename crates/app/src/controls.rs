@@ -27,7 +27,7 @@ pub struct Modes { pub algae: bool }
 
 fn dead(v: f32) -> f32 { if v.abs() < 0.08 { 0.0 } else { (v.abs() - 0.08) / 0.92 * v.signum() } }
 
-fn read(keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, mut sim: ResMut<Sim>, you: Res<You>, mut rig: ResMut<Rig>, mut modes: ResMut<Modes>, script: Option<Res<crate::shot::Script>>, mut switch: ResMut<crate::Switch>) {
+fn read(keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, mut sim: ResMut<Sim>, you: Res<You>, mut rig: ResMut<Rig>, mut modes: ResMut<Modes>, script: Option<Res<crate::shot::Script>>, mut switch: ResMut<crate::Switch>, time: Res<Time>, mut view_held: Local<f32>) {
     let pad = pads.iter().next();
     let held = |b: GamepadButton| pad.is_some_and(|g| g.pressed(b));
     let hit = |b: GamepadButton| pad.is_some_and(|g| g.just_pressed(b));
@@ -46,20 +46,17 @@ fn read(keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, mut sim: ResMut<
     if k(KeyCode::KeyQ) { turn += 1.0; }
     if k(KeyCode::KeyE) { turn -= 1.0; }
     let turn = turn.clamp(-1.0, 1.0);
-    // (the robot: F1-F4, or Select to go on to the next; the match starts over with it)
-    let keys_robot = [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4];
-    for (i, key) in keys_robot.iter().enumerate() {
-        if kh(*key) && i < sim::robots::ALL.len() { switch.0 = Some(sim::robots::ALL[i].0); }
-    }
-    if hit(GamepadButton::Select) {
-        let now = sim.0.robots.get(you.0).map(|r| r.team).unwrap_or("");
-        let i = sim::robots::ALL.iter().position(|r| r.0 == now).map(|i| (i + 1) % sim::robots::ALL.len()).unwrap_or(0);
-        switch.0 = Some(sim::robots::ALL[i].0);
-    }
-    // (START / Enter: the match begins; started already, or over, it starts over with the same robot.
-    // While it's on, START opens the pause menu instead, which can restart it: shell/pause.rs)
+    // (Menu (START) / Enter: the match begins; over, it starts over with the same robot. While it's
+    // on, Menu must be held a second to start it over, so a brush of it doesn't throw a match away.
+    // View (Select) opens the pause menu: shell/pause.rs. The robot is chosen in the menu)
     let live = matches!(sim.0.phase, sim::world::Phase::Auto | sim::world::Phase::Teleop);
-    if (hit(GamepadButton::Start) && !live) || kh(KeyCode::Enter) || kh(KeyCode::NumpadEnter) {
+    let mut menu_hold = false;
+    if held(GamepadButton::Start) && live {
+        let was = *view_held;
+        *view_held += time.delta_secs();
+        menu_hold = was < 1.0 && *view_held >= 1.0;
+    } else { *view_held = 0.0; }
+    if (hit(GamepadButton::Start) && !live) || menu_hold || kh(KeyCode::Enter) || kh(KeyCode::NumpadEnter) {
         if sim.0.phase == sim::world::Phase::Pre { sim.0.start(); }
         else if let Some(r) = sim.0.robots.get(you.0) { switch.0 = Some(r.team); }
     }

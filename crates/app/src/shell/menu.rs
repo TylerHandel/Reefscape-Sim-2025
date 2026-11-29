@@ -318,7 +318,7 @@ fn team_line(key: &str) -> String {
 /// the line under the page about what's focused
 fn describe(item: Option<Item>, s: &Settings) -> String {
     match item {
-        Some(Item::Robot) => "Your robot. ←/→ (or the arrows) step through them; click any team to jump to it. In a match, F1-F4 or Select switch robots.".into(),
+        Some(Item::Robot) => "Your robot. ←/→ (or the arrows) step through them; click any team to jump to it. To change it in a match: pause, Main menu.".into(),
         Some(Item::Opt(id)) => opt_desc(id, s),
         Some(Item::Btn { act: Act::Open(Page::Match), .. }) => format!("A match with the field to yourself: {} on the {} ALLIANCE. Choose your robot and alliance next.", team_line(&s.robot), s.alliance.to_uppercase()),
         Some(Item::Btn { act: Act::Start, .. }) => format!("{} on the {} ALLIANCE, field to yourself. AUTO starts at once.", team_line(&s.robot), s.alliance.to_uppercase()),
