@@ -2,7 +2,8 @@
 //! - Driver Station: your eyes at the glass of your DRIVER STATION, behind your ALLIANCE WALL,
 //!   turning to keep your robot in view. Driving is field-centric, as a real driver's: up on the
 //!   stick is always straight downfield, away from your ALLIANCE WALL.
-//! - Follow: behind your robot and above it, toward your own wall (it doesn't turn with the robot).
+//! - Follow: behind your robot and above it, toward your own wall (it doesn't turn with the robot;
+//!   near the wall it rises over it rather than going behind it).
 //! - Robot Chase: behind your robot as it faces, turning with it.
 //! - Overhead: straight down on the whole field, downfield up the screen.
 //! - Broadcast: high in the stands on the field's long side, panning with your robot.
@@ -64,6 +65,8 @@ pub fn ds_z(alliance: Alliance, ds: usize) -> f32 {
 /// width to the glass) and over the carpet
 const DS_EYE_BACK: f32 = 0.1 + 0.2;
 const DS_EYE_H: f32 = 1.65;
+/// how far out the Follow camera goes (world |x|): the ALLIANCE WALLS' face
+const FOLLOW_X: f32 = HL - 0.05;
 
 #[derive(Resource)]
 pub struct Rig {
@@ -142,6 +145,14 @@ impl Rig {
         if self.flip && !matches!(self.mode, Mode::Overhead | Mode::Driver) {
             p.x = 2.0 * rp.x - p.x; p.z = 2.0 * rp.z - p.z;
             l.x = 2.0 * rp.x - l.x; l.z = 2.0 * rp.z - l.z;
+        }
+        // (Follow, up high, stays over the field: past an ALLIANCE WALL it would look down through
+        // the team signs over the Driver Stations; near the wall it rises over it instead, like a
+        // crane. Robot Chase, lower, goes behind the wall under them, and the cutaway clears it)
+        if self.mode == Mode::Follow && p.x.abs() > FOLLOW_X {
+            let o = p.x.abs() - FOLLOW_X;
+            p.x = p.x.signum() * FOLLOW_X;
+            p.y += 0.6 * o;
         }
         (p, l, fov)
     }
