@@ -2,6 +2,7 @@
 //! mechanisms, the human players and the score, stepped at a fixed rate. The app draws it; tests run
 //! it headless.
 
+pub mod algae;
 pub mod drive;
 pub mod field;
 pub mod pieces;

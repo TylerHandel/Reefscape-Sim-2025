@@ -110,6 +110,13 @@ fn main() {
                 if let Some(q) = w.pieces.iter().filter(|p| p.kind == sim::pieces::Kind::Algae).map(|p| wl.inverse() * w.physics.bodies[p.body].translation()).min_by(|a, b| a.length().total_cmp(&b.length())) {
                     println!("   nearest ALGAE wrist-local ({:.2},{:.2},{:.2})", q.x, q.y, q.z);
                 }
+                // (PATCHES=1: where that ALGAE is pressed flat, in the wrist's frame: the flat's middle, its normal, depth and force)
+                if std::env::var("PATCHES").is_ok() {
+                    if let Some(p) = w.pieces.iter().filter(|p| p.kind == sim::pieces::Kind::Algae).min_by(|a, b| (wl.inverse() * w.physics.bodies[a.body].translation()).length().total_cmp(&(wl.inverse() * w.physics.bodies[b.body].translation()).length())) {
+                        let ps: Vec<String> = w.soft.patches(p.body).iter().map(|q| { let at = wl.inverse() * q.point; let n = wl.rotation.inverse() * q.normal; format!("[{} ({:.2},{:.2},{:.2}) n ({:.1},{:.1},{:.1}) {:.0}mm {:.0}N]", if r.rollers.iter().any(|x| x.collider == q.other) { "roller" } else { "part" }, at.x, at.y, at.z, n.x, n.y, n.z, q.depth * 1e3, q.force) }).collect();
+                        println!("   patches {} air {:.0} Pa", ps.join(" "), w.soft.pressure(p.body));
+                    }
+                }
             }
             if std::env::var("ALIGN").is_ok() {
                 let (vx, vz, om) = w.align(0, cam_right, true);

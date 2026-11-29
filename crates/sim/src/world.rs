@@ -10,6 +10,18 @@ use crate::robot::{Build, Robot};
 use crate::rollers::Rollers;
 
 pub const DT: f32 = 1.0 / 120.0;
+
+/// The step's contact hook: an ALGAE's shell's contacts made to do nothing (its soft contacts are
+/// joints, algae.rs), and the rollers' surfaces moving
+pub struct Hooks<'a>(pub &'a Rollers);
+
+impl PhysicsHooks for Hooks<'_> {
+    fn modify_solver_contacts(&self, ctx: &mut ContactModificationContext) {
+        if crate::algae::neutralize(ctx) { return }
+        self.0.modify_solver_contacts(ctx);
+    }
+}
+
 /// the match's periods (s)
 pub const AUTO: f32 = 15.0;
 pub const TELEOP: f32 = 135.0;
@@ -32,6 +44,8 @@ pub struct HumanPlayer { pub supply: u32, pub wait: f32 }
 pub struct World {
     pub physics: PhysicsWorld,
     pub rollers: Rollers,
+    /// the ALGAE's soft contacts, and each one's patches (where it's pressed flat) for drawing
+    pub soft: crate::algae::Soft,
     pub field: Field,
     pub pieces: Vec<Piece>,
     pub scored: Vec<Scored>,
@@ -59,7 +73,7 @@ impl World {
         physics.integration_parameters.normalized_prediction_distance = std::env::var("PRED").ok().and_then(|v| v.parse().ok()).unwrap_or(0.02);
         let field = Field::build(&mut physics, [true; 6]);
         let rollers = Rollers::default();
-        let mut w = World { physics, rollers, field, pieces: Vec::new(), scored: Vec::new(), robots: Vec::new(), hp: vec![HumanPlayer { supply: 29, wait: 0.0 }; 4], phase: Phase::Pre, clock: 0.0, time: 0.0, score: Score::default(), starts: Vec::new() };
+        let mut w = World { physics, rollers, soft: Default::default(), field, pieces: Vec::new(), scored: Vec::new(), robots: Vec::new(), hp: vec![HumanPlayer { supply: 29, wait: 0.0 }; 4], phase: Phase::Pre, clock: 0.0, time: 0.0, score: Score::default(), starts: Vec::new() };
         w.stage();
         for (alliance, builds) in [(Alliance::Blue, blue), (Alliance::Red, red)] {
             let n = builds.len();
@@ -93,10 +107,12 @@ impl World {
         for k in 0..2 {
             let (_, c, faces, _) = self.field.reefs[k].clone();
             for (f, face) in faces.iter().enumerate() {
-                // (resting on a face's two BRANCHES, against the column: high on every other face)
+                // (resting on a face's two BRANCHES, against the pipes they come off: high on every
+                // other face. Where a whole, soft ALGAE settles there, barely squashed: out where it
+                // touches those pipes, on the L2 BRANCHES or between the L3 and L4 ones)
                 let high = f % 2 == 1;
-                let r = 25.4 * IN;
-                let h = if high { 50.0 * IN } else { 34.3 * IN };
+                let r = 27.05 * IN;
+                let h = if high { 51.9 * IN } else { 36.65 * IN };
                 let at = c + face.out * r + Vector::Y * h;
                 let g = pieces::algae(&mut self.physics, at);
                 self.pieces.push(Piece { kind: Kind::Algae, body: g });
@@ -147,7 +163,9 @@ impl World {
         for p in &self.pieces { self.physics.bodies[p.body].reset_forces(false); }
         for r in &mut self.robots { r.pre_step(&mut self.physics, &self.rollers, dt); }
         self.human_players(dt);
-        self.physics.step_with_events(&self.rollers, &());
+        let balls: Vec<RigidBodyHandle> = self.pieces.iter().filter(|p| p.kind == Kind::Algae).map(|p| p.body).collect();
+        self.soft.pre_step(&mut self.physics, &self.rollers, &balls);
+        self.physics.step_with_events(&Hooks(&self.rollers), &());
         for r in &mut self.robots { r.stall(&self.physics, &self.pieces); }
         for r in &mut self.robots { r.suction(&mut self.physics, &self.rollers, &self.pieces); }
         self.time += dt;
