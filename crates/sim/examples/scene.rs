@@ -29,6 +29,8 @@ fn main() {
         let c = s.command(&w, 0, cam_right);
         w.robots[0].cmd = c;
         w.step();
+        // (DUMP=1: the chassis' and the last piece's poses each step in full, to find where two runs part)
+        if std::env::var("DUMP").is_ok() { let r = &w.robots[0]; let b = &w.physics.bodies[r.body]; let pb = &w.physics.bodies[w.pieces.last().unwrap().body]; println!("dump {} {:?} {:?} {:?} {:?}", i, b.translation(), b.rotation(), pb.translation(), pb.rotation()); }
         if i % every == 0 && w.time >= from {
             let r = &w.robots[0];
             let b = &w.physics.bodies[r.body];
@@ -112,7 +114,7 @@ fn main() {
                 println!("   chassis y {:.4} pitch {:.4}", c.translation.y, (c.rotation * Vector::X).y);
             }
             if scene.starts_with("algae") || scene == "net" || scene == "processor" || scene == "groundalgae" {
-                let wl = r.link_poses(r.pose(&w.physics))[2];
+                let wl = r.link_poses(r.pose(&w.physics))[wli];
                 if let Some(q) = w.pieces.iter().filter(|p| p.kind == sim::pieces::Kind::Algae).map(|p| wl.inverse() * w.physics.bodies[p.body].translation()).min_by(|a, b| a.length().total_cmp(&b.length())) {
                     println!("   nearest ALGAE wrist-local ({:.2},{:.2},{:.2})", q.x, q.y, q.z);
                 }

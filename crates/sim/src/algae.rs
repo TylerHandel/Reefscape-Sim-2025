@@ -154,6 +154,16 @@ impl Curve {
             let re = if rho.is_finite() { ALGAE_R * rho / (ALGAE_R + rho) } else { ALGAE_R };
             let w = (2.0 * re * d - d * d * re / ALGAE_R).max(0.0).sqrt();
             a[i] = w.min(rho).min(self.cap[i]);
+            // (a part narrower that way than the dent it makes: the skin wraps it and runs back out
+            // to the ball's sphere where a flat would have met it (the flat's chord c), a tent each
+            // side whose tension (the air's, P R / 2) bears on the part as well. For a thin part,
+            // per length of it 2 T sin(slope) = P R d / c = P c / 2: the air over a quarter of the
+            // chord each side. A part w wide takes its own width and a quarter of what's left: from
+            // a wire's c / 4 up to a flat's c, rising with d (a part's own contact capped at its
+            // width alone let it sink 6-11 cm into the ball at a few newtons)
+            let part = rho.min(self.cap[i]);
+            let chord = (2.0 * ALGAE_R * d - d * d).max(0.0).sqrt();
+            if part < chord { a[i] = a[i].max(part + (chord - part) / 4.0); }
         }
         (a, std::f32::consts::PI * a[0] * a[1])
     }
