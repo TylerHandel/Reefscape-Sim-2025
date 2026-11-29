@@ -174,7 +174,13 @@ fn rollers_test() {
 fn reef_test() {
     let mut w = sim::World::new(vec![], vec![]);
     let reef: Vec<(usize, Vector)> = w.pieces.iter().enumerate().filter(|(_, p)| p.kind == pieces::Kind::Algae && w.physics.bodies[p.body].translation().y > 0.5).map(|(i, p)| (i, w.physics.bodies[p.body].translation())).collect();
-    for _ in 0..(10.0 / DT) as usize { w.step(); }
+    for i in 0..(10.0 / DT) as usize {
+        w.step();
+        if std::env::var("SLEEPY").is_ok() && i % 60 == 59 {
+            let v: Vec<String> = w.pieces.iter().filter(|p| p.kind == pieces::Kind::Algae).map(|p| { let b = &w.physics.bodies[p.body]; if b.is_sleeping() { "z".into() } else { format!("{:.3}/{:.3}", b.linvel().length(), b.angvel().length()) } }).collect();
+            println!("t {:.1} {}", w.time, v.join(" "));
+        }
+    }
     println!("reef: each REEF ALGAE after 10 s: moved (mm), its patches' squash (mm) and force (N)");
     for &(i, at) in &reef {
         let b = w.pieces[i].body;

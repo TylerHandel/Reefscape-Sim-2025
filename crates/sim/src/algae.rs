@@ -93,7 +93,7 @@ pub const CORE: u128 = 0xA16A_E000_0002;
 const STICK: f32 = 3.0e4;
 /// a CORAL's open end, as an ALGAE sits on it: the rim it rests on, in so many pieces, and the
 /// rim's rounding
-const RIM: usize = 8;
+const RIM: usize = 16;
 const RIM_ROUND: f32 = 0.004;
 /// how far back in the other body a patch's joints are anchored (m): far, so each acts along its
 /// line through the patch however the bodies turn in a step
@@ -265,17 +265,15 @@ struct Touch {
     n: Vector,
     d: f32,
     curve: Curve,
-    /// which piece of a rim (0 otherwise)
-    sub: u32,
 }
 
 /// The ALGAE's soft contacts: each ball's joints (one per thing it's pressed on), its patches and
 /// its air
 #[derive(Default)]
 pub struct Soft {
-    joints: BTreeMap<(u64, u64, u32), [ImpulseJointHandle; 3]>,
+    joints: BTreeMap<(u64, u64), [ImpulseJointHandle; 3]>,
     /// the depth each was last written at
-    written: BTreeMap<(u64, u64, u32), f32>,
+    written: BTreeMap<(u64, u64), f32>,
     patches: BTreeMap<u64, Vec<Patch>>,
     pressures: BTreeMap<u64, f32>,
 }
@@ -331,17 +329,24 @@ impl Soft {
                     // against the plane between them)
                     match other_ball { Some(oi) if oi < bi => continue, Some(_) => {}, None => continue }
                     let mid = center + n * (ALGAE_R + k.dist / 2.0);
-                    touches.push(Touch { ball: bi, other: c, other_body: ob, other_ball, p: mid, n, d: -k.dist / 2.0, curve: Curve::flat(n), sub: 0 });
+                    touches.push(Touch { ball: bi, other: c, other_body: ob, other_ball, p: mid, n, d: -k.dist / 2.0, curve: Curve::flat(n) });
                     continue;
                 }
                 // (on a CORAL's end: it's open, the ball sits on its rim, cupped)
+                // (one patch for the whole rim: the pieces it's down on, their normals averaged by
+                // what each carries, so off the middle it's pushed back to it)
                 if let Some(rim) = coral_end(col, center, n) {
-                    for (sub, (q, nn, d, share, along)) in rim.into_iter().enumerate() {
-                        touches.push(Touch { ball: bi, other: c, other_body: ob, other_ball: None, p: q, n: nn, d, curve: Curve { rho: [RIM_ROUND, f32::INFINITY], cap: [RIM_ROUND, along], dir: nn.cross(q - center).normalize_or(nn.any_orthonormal_vector()), ring: share }, sub: sub as u32 });
+                    if rim.is_empty() { continue }
+                    let (mut w, mut nn, mut q, mut d, mut share, mut along) = (0.0f32, Vector::ZERO, Vector::ZERO, 0.0f32, 0.0f32, 0.0f32);
+                    for &(qi, ni, di, si, li) in &rim {
+                        let wi = si * (di / RIM_ROUND).min(1.0) + 1e-6;
+                        w += wi; nn += ni * wi; q += qi * wi; d += di * wi; share += si; along += li;
                     }
+                    let nn = nn.normalize_or(n);
+                    touches.push(Touch { ball: bi, other: c, other_body: ob, other_ball: None, p: q / w, n: nn, d: d / w, curve: Curve { rho: [RIM_ROUND, f32::INFINITY], cap: [RIM_ROUND, along], dir: nn.any_orthonormal_vector(), ring: share } });
                     continue;
                 }
-                touches.push(Touch { ball: bi, other: c, other_body: ob, other_ball: None, p: k.point2, n, d: -k.dist, curve: curve(col, k.point2, n), sub: 0 });
+                touches.push(Touch { ball: bi, other: c, other_body: ob, other_ball: None, p: k.point2, n, d: -k.dist, curve: curve(col, k.point2, n) });
             }
         }
         // each ball's air: the volume all its patches push in
@@ -354,7 +359,7 @@ impl Soft {
         let pres: Vec<f32> = lost.iter().map(|&l| pressure(l)).collect();
         // each patch's force and slope, and the joint that's it
         let mut patches: BTreeMap<u64, Vec<Patch>> = BTreeMap::new();
-        let mut used: Vec<(u64, u64, u32)> = Vec::new();
+        let mut used: Vec<(u64, u64)> = Vec::new();
         for t in &touches {
             let (b, _) = live[t.ball];
             // the relative motion there, and the surface's own (a roller's)
@@ -403,14 +408,14 @@ impl Soft {
             // and all)
             let oc = &physics.colliders[t.other];
             let mu = CoefficientCombineRule::combine(MU, oc.friction(), CoefficientCombineRule::Average, oc.friction_combine_rule());
-            // the joint, at the patch: body 1 the other, body 2 the ball; x from the surface into
-            // the ball, y the way it slips (or the roller drives it)
             // the patch's three joints, each a spring or a motor along the line from an anchor 1 m
             // back in the other body to the patch on the ball (so it acts along that line however
             // either turns this step): the normal's a spring at the force law, the surface's two
             // ways are velocity motors capped at mu F, the first the way it slips (or a roller
             // drives it)
+            let key = (key_b(b), key_c(t.other));
             let t1 = if slip.length() > 1e-3 { slip.normalize() } else if v_surf.length() > 1e-3 { v_surf.normalize() } else { t.n.any_orthonormal_vector() };
+            let t1 = (t1 - t.n * t1.dot(t.n)).normalize_or(t.n.any_orthonormal_vector());
             let t2 = t.n.cross(t1).normalize();
             let at2 = bb.position().inverse() * t.p;
             let rows = [
@@ -426,7 +431,6 @@ impl Soft {
                     Motor::Slide(v, max) => j.motor_velocity(JointAxis::LinX, v, STICK).motor_max_force(JointAxis::LinX, max),
                 }.build()
             }).collect();
-            let key = (key_b(b), key_c(t.other), t.sub);
             // (a patch only begins or ends between steps: met mid-step, the ball has come in
             // unresisted to where it's found, and leaving mid-step it would be held back by the
             // joint's spring past where it's let go. So, as the energy the patch would hold there
@@ -452,6 +456,8 @@ impl Soft {
                 if other_dynamic { physics.bodies[ob_h].apply_impulse_at_point(-push, t.p, true); }
                 if leaving { continue }
             }
+            // (a patch carrying next to nothing gets no joints: drawn, but not worth solving)
+            if f < 0.2 && !leaving { continue }
             used.push(key);
             // (a ball settled where it is keeps its joints as they were, untouched, so it can fall
             // asleep: rewriting a joint wakes its bodies)
@@ -467,7 +473,7 @@ impl Soft {
         }
         // the contacts that have ended (for the balls looked at: a sleeping one's stay)
         let looked: Vec<u64> = live.iter().map(|x| key_b(x.0)).collect();
-        let gone: Vec<(u64, u64, u32)> = self.joints.keys().copied().filter(|k| (looked.contains(&k.0) || !balls.iter().any(|&b| key_b(b) == k.0)) && !used.contains(k)).collect();
+        let gone: Vec<(u64, u64)> = self.joints.keys().copied().filter(|k| (looked.contains(&k.0) || !balls.iter().any(|&b| key_b(b) == k.0)) && !used.contains(k)).collect();
         for k in gone {
             if let Some(hs) = self.joints.remove(&k) { for h in hs { physics.impulse_joints.remove(h, true); } }
             self.written.remove(&k);

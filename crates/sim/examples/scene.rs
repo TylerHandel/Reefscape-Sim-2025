@@ -79,6 +79,12 @@ fn main() {
                     println!("   nearest L{} tip {:.2},{:.2},{:.2}: along {:.3} off-axis {:.3} | robot frame: tip ({:.3},{:.3},{:.3}) base ({:.3},{:.3},{:.3}) coral ({:.3},{:.3},{:.3}) axis ({:.2},{:.2},{:.2})", b.level, b.tip.x, b.tip.y, b.tip.z, along, off, tl.x, tl.y, tl.z, bl.x, bl.y, bl.z, ml.x, ml.y, ml.z, al.x, al.y, al.z);
                 }
             }
+            if std::env::var("JOINTS").is_ok() {
+                let awake = w.physics.bodies.iter().filter(|(_, b)| b.is_dynamic() && !b.is_sleeping()).count();
+                let algae_awake = w.pieces.iter().filter(|p| p.kind == sim::pieces::Kind::Algae && !w.physics.bodies[p.body].is_sleeping()).count();
+                let patches: usize = w.pieces.iter().filter(|p| p.kind == sim::pieces::Kind::Algae).map(|p| w.soft.patches(p.body).len()).sum();
+                println!("   joints {} awake dynamic bodies {} awake ALGAE {} patches {}", w.physics.impulse_joints.iter().count(), awake, algae_awake, patches);
+            }
             if std::env::var("LAG").is_ok() {
                 let mut worst = (0.0f32, 0.0f32);
                 for &wb in &r.wheel_bodies {
