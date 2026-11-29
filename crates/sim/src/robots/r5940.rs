@@ -1,5 +1,6 @@
 //! 5940 BREAD, Taiyaki (2025), from their technical binder and their public CAD release (Onshape;
-//! the joints, wheels and plates below are where that CAD puts them):
+//! the joints, wheels and plates below are where that CAD puts them) and their public code
+//! (github.com/BREAD5940/2025-Public: the angles it scores L2-L4 at, its sensing and jam clearing):
 //!   - a full-width ground intake that deploys over the front bumper (65:1): a free-pivoting 3 in
 //!     silicone-wrapped roller in front and a 2 in one under it take a CORAL at any angle, 5 in
 //!     compliant stars (60A) over a row of 2 in flex wheels carry it up, 4 in squish wheels over the
@@ -66,28 +67,14 @@ fn lift(q: f32, y: f32) -> f32 { (y - held_at(q).1).clamp(0.0, 2.0 * STAGE) }
 /// L2's and L3's tips for a CORAL hanging straight (the next BRANCH is right over them): the arm
 /// tips up, slanting the CORAL down toward the tip, which goes in its mouth. L1: over the trough.
 fn level_aim(l: u8) -> (f32, f32, f32) {
-    let d = std::f32::consts::PI / 180.0;
-    let tip = -(HALF + crate::robot::BUMPER_T + 0.051);
-    match l {
-        4 => (180.0 * d, tip, reef::L4_TOP + 0.15 + 0.03),
-        // (the arm tipped up 45° off straight back, the bumpers on the face: the CORAL slants down
-        // toward the REEF, its lower end over the trough's lip, and runs out down into the trough)
-        1 => { let q = 135.0 * d; (q, held_at(q).0, 0.78) }
-        _ => {
-            // (as steep as lets its pivot, where it is, reach out over the tip: the CORAL's axis
-            // through the tip, its lower end carried 4 cm over the tip coming in, so the tip
-            // doesn't catch its wall; scoring lowers it onto the tip (PLACE) and then lets it go)
-            let h = if l == 2 { reef::L2_TIP } else { reef::L3_TIP };
-            let q = 165.0 * d;
-            let a = (-q.sin(), q.cos());
-            (q, tip - 0.13 * a.0, h - 0.13 * a.1 + PLACE)
-        }
-    }
+    if l >= 2 { return code_aim(l); }
+    // (L1: the arm tipped up 45° off straight back, the bumpers on the face: the CORAL slants down
+    // toward the REEF, its lower end over the trough's lip, and runs out down into the trough. Their
+    // code's L1 (171° from the handoff) swings a CORAL round so far it twists out here)
+    let q = 135.0 * std::f32::consts::PI / 180.0;
+    (q, held_at(q).0, 0.78)
 }
 
-/// How far scoring at L2/L3 lowers a CORAL onto the tip before letting it go, and how long that takes
-const PLACE: f32 = 0.06;
-const PLACE_T: f32 = 0.3;
 /// How long the end effector runs out to let a CORAL go
 const EJECT_T: f32 = 0.35;
 /// The least the elevator lifts a CORAL being swung round
@@ -98,6 +85,28 @@ const JAM_T: f32 = 2.0;
 const SEAT_T: f32 = 1.5;
 /// The end effector's side guides: how far each stands off a CORAL held centered
 const GUIDE: f32 = 0.014;
+
+/// Their code's aims (2025-Public, Superstructure: L1 -78°, L2/L3 -59°, L4 -45°, from a handoff
+/// at 93°; here as turns from the handoff): the end effector tipped back so the CORAL slants down
+/// toward the REEF, its axis through the BRANCH's tip (the trough's middle, for L1), the robot's
+/// bumpers on the face; scoring spits it out along its axis onto the tip
+fn code_aim(l: u8) -> (f32, f32, f32) {
+    let d = std::f32::consts::PI / 180.0;
+    let env = |k: &str, v: f32| std::env::var(k).ok().and_then(|x| x.parse().ok()).unwrap_or(v);
+    let tip = -(HALF + crate::robot::BUMPER_T + 0.051);
+    let (turn, at) = match l {
+        4 => (env("T4", 138.0), (tip, reef::L4_TOP)),
+        3 => (env("T3", 152.0), (tip, reef::L3_TIP)),
+        2 => (env("T2", 152.0), (tip, reef::L2_TIP)),
+        _ => (env("T1", 171.0), (tip + env("X1", 0.0), reef::TROUGH_EDGE + env("Y1", 0.08))),
+    };
+    let q = HANDOFF - turn * d;
+    let a = (-q.sin(), q.cos());
+    let (mx, _) = held_at(q);
+    // (along its axis from its middle to the tip, and so how high its middle is)
+    let s = ((at.0 - mx) / a.0).max(0.0);
+    (q, mx, at.1 - a.1 * s + env("DY", if l == 4 { 0.05 } else { 0.0 }))
+}
 
 impl Taiyaki {
     /// intake angle, elevator height, pivot angle
@@ -126,12 +135,10 @@ impl Brain for Taiyaki {
         if let Some(l) = c.level { self.level = l; if self.coral { self.pose = Pose5940::Level(l); } }
         // the rollers: intake, indexer, end effector (+: CORAL out of its mouth; ALGAE in)
         let (mut intake_w, mut index_w, mut ee_w) = (0.0f32, 0.0f32, 0.0f32);
-        let places = matches!(self.pose, Pose5940::Level(2 | 3)) && self.coral;
-        if c.score && self.eject <= 0.0 { self.eject = if places { PLACE_T + EJECT_T } else { EJECT_T }; }
+        if c.score && self.eject <= 0.0 { self.eject = EJECT_T; }
         if self.eject > 0.0 {
             self.eject -= io.dt;
-            // (lowering it onto the tip first, still held)
-            ee_w = if self.eject > EJECT_T && places { -1.0 } else { 3.0 };
+            ee_w = 3.0;
             // (let go: once it's out of the end effector it's gone, not still held for the sensor's
             // debounce, its wheel pulling it back in off the BRANCH or out of the trough)
             if self.eject <= 0.0 && !io.has(Z_HELD, Kind::Coral) { self.coral = false; self.deb[0] = 0.0; }
@@ -173,7 +180,6 @@ impl Brain for Taiyaki {
         // and a half on, it goes as it is)
         if self.coral && down && !io.has(Z_SEATED, Kind::Coral) { self.unseated += io.dt; } else { self.unseated = 0.0; }
         if self.unseated > 0.0 && self.unseated < SEAT_T { h = hand; p = HANDOFF; }
-        if self.eject > 0.0 && matches!(self.pose, Pose5940::Level(2 | 3)) { h = (h - PLACE).max(0.0); }
         // (going up, the end effector turns once the elevator has lifted it clear of the robot;
         // coming down, the elevator waits on the end effector)
         let now = io.q("stage") + io.q("carriage");
