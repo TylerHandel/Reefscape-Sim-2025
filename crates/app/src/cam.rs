@@ -148,11 +148,17 @@ impl Rig {
         }
         // (Follow, up high, stays over the field: past an ALLIANCE WALL it would look down through
         // the team signs over the Driver Stations; near the wall it rises over it instead, like a
-        // crane. Robot Chase, lower, goes behind the wall under them, and the cutaway clears it)
+        // crane. Robot Chase, lower, goes no further out than a driver's eyes behind the wall, under
+        // the signs, or the guardrails, short of the venue round the field (the HUMAN PLAYERS, the
+        // stands): the cutaway clears the wall or the CORAL STATION it's then behind)
         if self.mode == Mode::Follow && p.x.abs() > FOLLOW_X {
             let o = p.x.abs() - FOLLOW_X;
             p.x = p.x.signum() * FOLLOW_X;
             p.y += 0.6 * o;
+        }
+        if self.mode == Mode::Chase {
+            p.x = p.x.clamp(-(HL + DS_EYE_BACK), HL + DS_EYE_BACK);
+            p.z = p.z.clamp(-(HW + 0.1), HW + 0.1);
         }
         (p, l, fov)
     }
