@@ -37,7 +37,7 @@ use rapier3d::math::{Pose, Rotation, Vector};
 
 use crate::drive::DriveCfg;
 use crate::field::reef;
-use crate::pieces::{Kind, ALGAE_R, CORAL_OR};
+use crate::pieces::{Kind, CORAL_OR};
 use crate::robot::{Brain, Build, Io, Joint, JointKind, Parent, Zone};
 use crate::rollers::Roller;
 
