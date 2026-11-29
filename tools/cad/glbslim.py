@@ -1,7 +1,7 @@
 """Thin a cadimport GLB: each primitive (one color, in each node) decimated to a share of its triangles, keeping
 each surface's own normals, and its vertices shared where position and normal agree.
 usage: glbslim.py <in.glb> <out.glb> <keep 0..1>"""
-import json, struct, sys
+import json, sys
 import numpy as np
 sys.path.insert(0, __import__("os").path.dirname(__file__))
 import glbio

@@ -1,9 +1,11 @@
 //! The robots' rollers and wheels turning as the sim runs them. A CAD mesh's turning parts are nodes
 //! of their own in its GLB (tools/cad/cadimport.py), each with its axis, middle and radius (its
 //! extras' "spin", in its link's frame). Each is matched to the sim's roller on the same link that
-//! lies along the same axis nearest it, and turns at that roller's surface speed over its own radius;
-//! a swerve wheel ("drive") turns and steers as its module does. REEF_SPIN_LOG=1 logs what each is
-//! matched to.
+//! lies along the same axis nearest it (or a belt beside it, or the roller group the import named
+//! for it), and turns at that roller's surface speed over its own radius, going with the roller's
+//! tread as it gives; a swerve wheel ("drive") turns and steers as its module does. No sim change:
+//! it reads the rollers' speeds (World::rollers, Robot::speeds) and the swerve modules.
+//! REEF_SPIN_LOG=1 logs what each is matched to.
 
 use bevy::gltf::GltfExtras;
 use bevy::prelude::*;
@@ -24,6 +26,11 @@ impl Plugin for SpinPlugin {
 #[derive(Component)]
 pub struct Spin {
     robot: usize,
+    /// the link it's on (None: the chassis)
+    link: Option<usize>,
+    /// where its roller's collider sat on its link when matched: a compliant roller rides on its own
+    /// sprung body, and the part goes with it as it gives (5940's front roller swinging up over a CORAL)
+    rest: Vec3,
     axis: Vec3,
     center: Vec3,
     radius: f32,
@@ -121,8 +128,20 @@ fn attach(mut commands: Commands, sim: Res<Sim>, nodes: Query<(Entity, &GltfExtr
             let what = match &by { By::Roller(h, sg) => format!("roller {:?} ({})", h.into_raw_parts().0, r.rollers.iter().find(|p| p.collider == *h).map(|p| p.group).unwrap_or("?")) + if *sg < 0.0 { " reversed" } else { "" }, By::Group(g, sg) => format!("group {g}{}", if *sg < 0.0 { " reversed" } else { "" }), By::Module(i) => format!("swerve module {i}"), By::Nothing => "nothing".into() };
             eprintln!("spin: {} link {:?} axis {:.2?} at {:.3?} r {:.3}: {} [{}]", r.team, view.link.map(|k| r.joints[k].name), axis, center, s.radius, what, s.parts.join(", "));
         }
-        commands.entity(e).insert(Spin { robot: view.robot, axis, center, radius: s.radius.max(0.005), by, angle: 0.0, steer: s.steer, steer_only: s.steer_only });
+        let rest = match &by {
+            By::Roller(h, _) => roller_on_link(w, view.robot, view.link, *h).unwrap_or(Vec3::ZERO),
+            _ => Vec3::ZERO,
+        };
+        commands.entity(e).insert(Spin { robot: view.robot, link: view.link, rest, axis, center, radius: s.radius.max(0.005), by, angle: 0.0, steer: s.steer, steer_only: s.steer_only });
     }
+}
+
+/// where a roller's collider is on its link now (its link's frame)
+fn roller_on_link(w: &sim::World, robot: usize, link: Option<usize>, h: ColliderHandle) -> Option<Vec3> {
+    let r = w.robots.get(robot)?;
+    let body = match link { None => r.body, Some(k) => r.links.get(k)?.body };
+    let c = w.physics.colliders.get(h)?;
+    Some(w.physics.bodies[body].position().inverse() * c.translation())
 }
 
 /// each turning node turned by what turns it, over the sim's time since the last frame
@@ -158,5 +177,8 @@ fn turn(sim: Res<Sim>, mut last: Local<f32>, mut spins: Query<(&mut Spin, &mut T
         let q = steer * Quat::from_axis_angle(s.axis, s.angle);
         t.rotation = q;
         t.translation = s.center - q * s.center;
+        if let By::Roller(h, _) = s.by {
+            if let Some(p) = roller_on_link(w, s.robot, s.link, h) { t.translation += p - s.rest; }
+        }
     }
 }

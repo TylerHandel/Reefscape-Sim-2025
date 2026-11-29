@@ -24,7 +24,7 @@ axis), "drive" (a swerve wheel), "parts", ...}}: the app turns it about that axi
 vertices stay in the link's frame (the node's transform is the identity), so every tool treats all
 meshes alike.
 """
-import json, math, os, re, struct, sys
+import json, math, os, re, sys
 
 from OCP.STEPCAFControl import STEPCAFControl_Reader
 from OCP.TDocStd import TDocStd_Document
