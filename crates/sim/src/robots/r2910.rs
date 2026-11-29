@@ -304,7 +304,8 @@ impl Brain for Spectre {
         io.spin("top", top);
         io.spin("left", left);
         io.spin("right", right);
-        // (the funnel's belts, off the front vertical wheels, at half their surface speed)
+        // (the funnel's belts, off the front vertical wheels, at half their surface speed: one
+        // lying nearly across isn't flung aside before they've turned it)
         io.spin("left_f", left * 0.5);
         io.spin("right_f", right * 0.5);
         // (the upper compliant roller, on the horizontal wheels' motor: its underside runs the
@@ -391,8 +392,11 @@ pub fn build() -> Build {
         let flare = 0.5f32;
         let len = if s > 0.0 { 0.28 } else { 0.12 };
         let c = Vector::new(0.49 + len / 2.0 * flare.cos(), 0.0, s * (CORAL_OR + 0.03 + len / 2.0 * flare.sin()));
-        // (each a belt running toward the mouth: a CORAL lying across the mouth has one end
-        // dragged in, which turns it end-first)
+        // (each a belt running toward the mouth, off its side's front vertical wheel (their intake
+        // has none: these stand in for the reach of its front wheels, which take a CORAL off the
+        // carpet at an angle): a CORAL lying across the mouth has one end dragged in, which turns it
+        // end-first, and run against each other, as their code runs those wheels for one squarely
+        // across, they turn it harder)
         let belt = Roller::belt(-Vector::new(flare.cos(), 0.0, s * flare.sin()), 0.0, 2000.0).press(Vector::new(-flare.sin(), 0.0, s * flare.cos()));
         parts.push((Parent::Link(2), ColliderBuilder::cuboid(len / 2.0, CORAL_OR + 0.01, 0.006).position(Pose::from_parts(c, Rotation::from_rotation_y(-s * flare))), Some((if s > 0.0 { "right_f" } else { "left_f" }, belt))));
     }
