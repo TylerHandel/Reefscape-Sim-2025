@@ -270,11 +270,10 @@ impl Brain for Spectre {
         if !c.intake && matches!(self.pose, Pose2910::Ground | Pose2910::Station | Pose2910::AlgaeGround) { self.pose = Pose2910::Stow; }
         if self.coral && self.pose == Pose2910::Stow { self.pose = Pose2910::HoldCoral; }
         if self.algae && self.pose == Pose2910::Stow { self.pose = Pose2910::HoldAlgae; }
-        // (carrying a CORAL the arm moves gentler, as the teams tune it, so it isn't flung out)
-        let slow = if self.coral { 0.6 } else { 1.0 };
-        io.joint("pivot").slow = slow.max(0.8);
-        io.joint("extend").slow = slow.max(0.8);
-        io.joint("wrist").slow = slow;
+        // (carrying a CORAL the arm moves a little gentler, as the teams tune it, so it isn't
+        // flung out of the channel)
+        let slow = if self.coral { 0.8 } else { 1.0 };
+        for j in ["pivot", "extend", "wrist"] { io.joint(j).slow = slow; }
         let [p, e, w] = self.joints_for(self.pose);
         // their arm's sequencing: the extension in until the shoulder's within 40 degrees of where
         // it's going; coming down from L4, the shoulder upright (75-91 degrees) before the
@@ -295,6 +294,9 @@ impl Brain for Spectre {
         io.spin("top", top);
         io.spin("left", left);
         io.spin("right", right);
+        // (the funnel's belts, off the front vertical wheels, at half their surface speed)
+        io.spin("left_f", left * 0.5);
+        io.spin("right_f", right * 0.5);
         // (the upper compliant roller, on the horizontal wheels' motor: its underside runs the
         // other way, so an ALGAE between them is carried by both)
         io.spin("algae", -top);
@@ -382,7 +384,7 @@ pub fn build() -> Build {
         // (each a belt running toward the mouth: a CORAL lying across the mouth has one end
         // dragged in, which turns it end-first)
         let belt = Roller::belt(-Vector::new(flare.cos(), 0.0, s * flare.sin()), 0.0, 2000.0).press(Vector::new(-flare.sin(), 0.0, s * flare.cos()));
-        parts.push((Parent::Link(2), ColliderBuilder::cuboid(len / 2.0, CORAL_OR + 0.01, 0.006).position(Pose::from_parts(c, Rotation::from_rotation_y(-s * flare))), Some((if s > 0.0 { "right" } else { "left" }, belt))));
+        parts.push((Parent::Link(2), ColliderBuilder::cuboid(len / 2.0, CORAL_OR + 0.01, 0.006).position(Pose::from_parts(c, Rotation::from_rotation_y(-s * flare))), Some((if s > 0.0 { "right_f" } else { "left_f" }, belt))));
     }
     // the back stop (the CORAL stops against it), up past the horizontal wheels: upside down over
     // the back, a CORAL's end pressed on them can't ride up over it
