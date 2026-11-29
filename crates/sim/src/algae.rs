@@ -480,6 +480,10 @@ impl Soft {
         }
         for (k, v) in live.iter().map(|x| key_b(x.0)).zip(pres.iter()) { self.pressures.insert(k, *v); }
         for k in looked { self.patches.insert(k, patches.remove(&k).unwrap_or_default()); }
+        // (and nothing kept of a ball that's gone)
+        let keep: Vec<u64> = balls.iter().map(|&b| key_b(b)).collect();
+        self.patches.retain(|k, _| keep.contains(k));
+        self.pressures.retain(|k, _| keep.contains(k));
     }
 }
 

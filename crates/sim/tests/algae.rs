@@ -20,7 +20,7 @@ impl Bench {
         physics.integration_parameters.num_solver_iterations = 6;
         let fixed = physics.insert_body(RigidBodyBuilder::fixed());
         physics.insert_collider(ColliderBuilder::cuboid(30.0, 0.1, 20.0).translation(Vector::new(0.0, -0.1, 0.0)).friction(0.6)
-            .collision_groups(InteractionGroups::new(group::FIELD, Group::ALL - group::BORE, InteractionTestMode::And)), Some(fixed));
+            .collision_groups(InteractionGroups::new(group::FIELD, Group::ALL - group::BORE, InteractionTestMode::And)), Some(plate));
         Bench { physics, rollers: Rollers::default(), soft: Default::default(), balls: Vec::new() }
     }
     fn ball(&mut self, at: Vector) -> RigidBodyHandle { let b = pieces::algae(&mut self.physics, at); self.balls.push(b); b }
@@ -152,6 +152,24 @@ fn rests_in_the_reef_and_on_the_coral_and_comes_out() {
     }
     let f = came.expect("it never came out");
     assert!(f > 2.0 && f < 30.0, "came out at {f:.1} N");
+}
+
+#[test]
+fn a_sleeping_ball_wakes_when_touched() {
+    // (asleep on the carpet: a kinematic plate (a mechanism) comes down on it, and it's squashed)
+    let mut b = Bench::new();
+    let ball = b.ball(Vector::new(0.0, ALGAE_R, 0.0));
+    b.run(6.0);
+    assert!(b.physics.bodies[ball].is_sleeping(), "never fell asleep");
+    let plate = b.physics.insert_body(RigidBodyBuilder::kinematic_position_based().translation(Vector::new(0.0, 2.0 * ALGAE_R + 0.05, 0.0)));
+    b.physics.insert_collider(ColliderBuilder::cuboid(0.2, 0.02, 0.2).collision_groups(InteractionGroups::new(group::MECH, group::PIECE, InteractionTestMode::And)), Some(plate));
+    for i in 0..120 {
+        let y = 2.0 * ALGAE_R + 0.05 - 0.001 * i as f32;
+        b.physics.bodies[plate].set_next_kinematic_translation(Vector::new(0.0, y, 0.0));
+        b.step();
+    }
+    let top = b.soft.patches(ball).iter().find(|p| p.normal.y > 0.5).map(|p| p.depth).unwrap_or(0.0);
+    assert!(top > 0.03, "pressed {top:.3} m by the plate");
 }
 
 #[test]
