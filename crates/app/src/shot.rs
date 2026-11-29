@@ -5,7 +5,8 @@
 //!   - "station": the robot backs up to its CORAL STATION and intakes;
 //!   - "score<L>": holding a CORAL (taken from the carpet as in "intake"), it aligns to the REEF's
 //!     left BRANCH, raises to L<L> and scores.
-//! REEF_SHOT_EYE=<forward>,<up>,<right> looks at your robot from there (cam.rs).
+//! REEF_SHOT_EYE=<forward>,<up>,<right> looks at your robot from there (cam.rs). REEF_SWITCH=<robot>
+//! switches to that robot a second in (F1-F4 / Select do it when you're playing).
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot, ScreenshotCaptured};
@@ -46,9 +47,13 @@ impl Script {
 #[derive(Resource)]
 struct Shot { path: std::path::PathBuf, frames: u32, taken: bool }
 
-fn shoot(mut commands: Commands, mut shot: ResMut<Shot>) {
+fn shoot(mut commands: Commands, mut shot: ResMut<Shot>, mut switch: ResMut<crate::Switch>) {
     if shot.taken { return }
     shot.frames += 1;
+    // (REEF_SWITCH=<robot>: switch to it after a second, checking the match starts over drawn right)
+    if shot.frames == 60 {
+        if let Ok(k) = std::env::var("REEF_SWITCH") { switch.0 = sim::robots::ALL.iter().find(|r| r.0 == k).map(|r| r.0); }
+    }
     let wait = std::env::var("REEF_SHOT_WAIT").ok().and_then(|v| v.parse().ok()).unwrap_or(120u32);
     if shot.frames < wait { return }
     shot.taken = true;

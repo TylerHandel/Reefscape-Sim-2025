@@ -53,6 +53,7 @@ Driving as in MoSimulator / FRSim (left stick translate field-relative, right st
 | D-pad left | Cycle the camera |
 | Left stick press | Climb |
 | Right stick press | Swap the camera's orientation |
+| Select (Back) / F1-F4 | Switch robot (next / 2910, 5940, 1678, 1690); the match starts over |
 
 Robots built for it can take a CORAL while holding an ALGAE.
 
@@ -67,3 +68,12 @@ piles up in the chute.
 
 2910 Jack in the Bot (Spectre), 5940 BREAD (Taiyaki), 1678 Citrus Circuits, 1690 Orbit: each from its
 team's published CAD, binder and code where public, mechanism by mechanism.
+
+Each is drawn from its team's public 2025 CAD (STEP export, tessellated with normals from the true
+surfaces so curved parts shade smoothly, decimated, split by moving part; tools/cad in the session
+notes). The physics follows the same CAD where the CAD can be read with confidence: joints,
+pivots, elevator travel, wheel and roller positions and sizes. Where it can't, it's a stated
+heuristic: 1678's end effector and the 1678/1690 intakes' roller layout (5940's), and a belt-driven
+far side standing in for 5940's plate. Wheel compliance follows the wheel type: stars, whose spokes
+bend, are far softer than a compliant wheel of the same durometer. 1690's wand holds a CORAL by
+suction: a cup that's switched on holds what it touches until switched off.

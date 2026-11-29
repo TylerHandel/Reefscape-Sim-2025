@@ -17,6 +17,20 @@ pub struct Sim(pub World);
 #[derive(Resource)]
 pub struct You(pub usize);
 
+/// A robot asked for (its key): the match starts over with it
+#[derive(Resource, Default)]
+pub struct Switch(pub Option<&'static str>);
+
+/// The match started over with the robot asked for, and everything drawn again
+fn switch(mut commands: Commands, mut want: ResMut<Switch>, mut sim: ResMut<Sim>, drawn: Query<Entity, (Or<(With<Mesh3d>, With<DirectionalLight>, With<view::PartView>)>, Without<ChildOf>)>) {
+    let Some(key) = want.0.take() else { return };
+    let mut w = World::new(vec![sim::robots::build(key)], vec![]);
+    w.start();
+    sim.0 = w;
+    for e in &drawn { commands.entity(e).try_despawn(); }
+    commands.insert_resource(view::Respawn);
+}
+
 fn main() {
     let robot = std::env::var("REEF_ROBOT").unwrap_or_else(|_| "2910".into());
     let mut w = World::new(vec![sim::robots::build(&robot)], vec![]);
@@ -28,9 +42,10 @@ fn main() {
     }).set(AssetPlugin { file_path: assets_dir(), ..default() }))
     .insert_resource(Sim(w))
     .insert_resource(You(0))
+    .init_resource::<Switch>()
     .insert_resource(ClearColor(Color::srgb(0.05, 0.05, 0.07)))
     .add_plugins((view::ViewPlugin, cam::CamPlugin, controls::ControlsPlugin, hud::HudPlugin, shot::ShotPlugin))
-    .add_systems(Update, step);
+    .add_systems(Update, (switch, step).chain());
     app.run();
 }
 

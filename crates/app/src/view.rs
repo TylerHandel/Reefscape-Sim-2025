@@ -15,9 +15,13 @@ pub struct ViewPlugin;
 
 impl Plugin for ViewPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn).add_systems(PostUpdate, (spawn_new_pieces, sync).chain().before(TransformSystems::Propagate));
+        app.insert_resource(Respawn).add_systems(Update, spawn.run_if(resource_exists::<Respawn>).after(crate::switch)).add_systems(PostUpdate, (spawn_new_pieces, sync).chain().before(TransformSystems::Propagate));
     }
 }
+
+/// everything to be drawn (again): at the start, and when the match starts over with another robot
+#[derive(Resource)]
+pub struct Respawn;
 
 /// a drawn collider: it follows its collider
 #[derive(Component)]
@@ -56,6 +60,7 @@ fn mat(mats: &mut Assets<StandardMaterial>, c: Color, rough: f32, metal: f32) ->
 }
 
 fn spawn(mut commands: Commands, sim: Res<Sim>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, assets: Res<AssetServer>) {
+    commands.remove_resource::<Respawn>();
     let w = &sim.0;
     commands.insert_resource(GlobalAmbientLight { brightness: 500.0, ..default() });
     commands.spawn((
