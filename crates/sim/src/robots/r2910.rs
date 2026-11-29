@@ -162,9 +162,9 @@ impl Spectre {
             // (their STATION_CORAL, 38 degrees, is for the robot turned to the station as their
             // driver snaps it; square to it, as here, the CORAL comes down the chute at 55)
             Pose2910::Station => reach(0.50, 1.00, 55.0 * d, 0.36, FLOOR - 0.008),
-            // (L1_CORAL_FRONT: the arm low over the front, the intake in line with it pointing up and
-            // out over the trough; the CORAL let out of it slowly, to fall in)
-            Pose2910::Level(1) => arm(0.0, 37.0, 0.0),
+            // (L1_CORAL_BASE: the arm low over the front, the intake pointing up and out over the
+            // trough; the CORAL let out of it slowly, to fall in)
+            Pose2910::Level(1) => arm(0.0, 35.0, -8.0),
             Pose2910::Level(l) => {
                 // (over the back (they score out the robot's back unless turning to its front is
                 // quicker, and always in auto): the intake pointing back and down at the BRANCH, as
@@ -302,11 +302,10 @@ impl Brain for Spectre {
     // (L2-L4 over its back, its pivot's side (and still, backing off once it's scored); L1 and the
     // ALGAE over its front)
     fn scores_back(&self) -> bool { matches!(self.pose, Pose2910::Level(2..=4)) || (self.raise && self.level >= 2) }
-    // (their drive-to-point targets, robot middle to the face's tag: 22 in to score a CORAL (for a
-    // straight one at L1 too), 18 in for the REEF's ALGAE; less its half-length with bumpers, 16.75
-    // in)
+    // (their drive-to-point targets, robot middle to the face's tag: 22 in to score L2-L4, 21 in for
+    // the base of L1, 18 in for the REEF's ALGAE; less its half-length with bumpers, 16.75 in)
     fn standoff(&self) -> f32 {
-        let to_tag = if !self.coral && matches!(self.pose, Pose2910::AlgaeReef(_)) { 18.0 } else { 22.0 };
+        let to_tag = if !self.coral && matches!(self.pose, Pose2910::AlgaeReef(_)) { 18.0 } else if self.level == 1 { 21.0 } else { 22.0 };
         (to_tag - 16.75) * IN
     }
 }
@@ -382,8 +381,9 @@ pub fn build() -> Build {
         let belt = Roller::belt(-Vector::new(flare.cos(), 0.0, s * flare.sin()), 0.0, 2000.0).press(Vector::new(-flare.sin(), 0.0, s * flare.cos()));
         parts.push((Parent::Link(2), ColliderBuilder::cuboid(len / 2.0, CORAL_OR + 0.01, 0.006).position(Pose::from_parts(c, Rotation::from_rotation_y(-s * flare))), Some((if s > 0.0 { "right" } else { "left" }, belt))));
     }
-    // the back stop (the CORAL stops against it, unless the wheels run it out the back)
-    parts.push((Parent::Link(2), ColliderBuilder::cuboid(0.025, CORAL_OR + 0.02, HALF_W + 0.03).translation(Vector::new(-0.039, 0.0, 0.0)), None));
+    // the back stop (the CORAL stops against it), up past the horizontal wheels: upside down over
+    // the back, a CORAL's end pressed on them can't ride up over it
+    parts.push((Parent::Link(2), ColliderBuilder::cuboid(0.025, CORAL_OR + 0.04, HALF_W + 0.03).translation(Vector::new(-0.039, 0.02, 0.0)), None));
     // the side plates the wheels ride in, and up from them the arms of the ALGAE roller
     for s in [1.0f32, -1.0] {
         parts.push((Parent::Link(2), ColliderBuilder::cuboid(0.23, 0.06, 0.004).translation(Vector::new(0.21, 0.01, s * (CORAL_OR + 0.075))), None));
