@@ -156,14 +156,14 @@ impl Brain for Orbit {
             if self.gone > 0.3 && (io.reef_gap > 0.5 || self.gone > 4.0) { self.pose = Pose1690::Stow; }
         } else { self.gone = 0.0; }
         let [i, h, q] = self.joints_for(self.pose);
+        let now = io.q("stage") + io.q("carriage");
         // (a CORAL still down over the tray stays down there while the robot's driving or turning
         // fast: lifted high on the wand and swung, it would be flung off the cup)
-        let down = io.q("stage") + io.q("carriage") < CARRY + 0.05 && io.q("wand").abs() < 0.3;
+        let down = now < CARRY + 0.05 && io.q("wand").abs() < 0.3;
         let fast = c.vx.hypot(c.vz) > 1.5 || c.omega.abs() > 2.0;
         let (h, q) = if self.coral && down && fast && matches!(self.pose, Pose1690::Level(_)) { (CARRY, 0.0) } else { (h, q) };
         let place = if matches!(self.pose, Pose1690::Level(2 | 3)) { PLACE } else { PLACE_L4 };
         let h = if self.lower > 0.0 || self.release > 0.0 { h - place } else { h };
-        let now = io.q("stage") + io.q("carriage");
         // (one held over the tray is carried high enough to clear the folded intake's squish wheels,
         // which lean in over the tray's front; until it's up past them, the intake waits part way)
         let h = if self.coral && self.pose == Pose1690::Stow { h.max(CARRY) } else { h };
