@@ -20,7 +20,7 @@ impl Bench {
         physics.integration_parameters.num_solver_iterations = 6;
         let fixed = physics.insert_body(RigidBodyBuilder::fixed());
         physics.insert_collider(ColliderBuilder::cuboid(30.0, 0.1, 20.0).translation(Vector::new(0.0, -0.1, 0.0)).friction(0.6)
-            .collision_groups(InteractionGroups::new(group::FIELD, Group::ALL - group::BORE, InteractionTestMode::And)), Some(plate));
+            .collision_groups(InteractionGroups::new(group::FIELD, Group::ALL - group::BORE, InteractionTestMode::And)), Some(fixed));
         Bench { physics, rollers: Rollers::default(), soft: Default::default(), balls: Vec::new() }
     }
     fn ball(&mut self, at: Vector) -> RigidBodyHandle { let b = pieces::algae(&mut self.physics, at); self.balls.push(b); b }
