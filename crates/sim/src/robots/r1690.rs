@@ -16,8 +16,8 @@
 //!     till the cup's on it; held, lifted up off the BRANCHES it rests on, then pulled out, and
 //!     carried on the wand pointing straight up (it swings over the top: nothing in the CAD stops
 //!     it), the ALGAE over the robot's middle;
-//!   - the NET: all the way up, the wand flung forward from straight up, letting go of it a few
-//!     degrees round, so it flies on over the BARGE into the NET;
+//!   - the NET: all the way up, the wand wound back over the top and swung forward, letting go of
+//!     it short of straight up, so it's lobbed over the BARGE's near side and drops into the NET;
 //!   - the PROCESSOR: held low out in front, then flicked, the wand swinging up while the elevator
 //!     drops, so it's carried forward level, and let go to roll in through the opening;
 //!   - off the carpet, over the robot's back: in the CAD the carriage rides at the top of its
@@ -121,8 +121,9 @@ impl Orbit {
             Pose1690::AlgaeGround => { let (q, h) = ground_aim(); [1.4, h, q] }
             // (held: the wand straight up, the ALGAE on top over the robot's middle)
             Pose1690::AlgaeHold => [1.4, 0.0, std::f32::consts::PI],
-            // (the NET: all the way up, the wand up; it's flung off forward, over the BARGE)
-            Pose1690::Net => [1.4, 2.0 * STAGE, std::f32::consts::PI],
+            // (the NET: all the way up, the wand wound back over the top; it's lobbed off forward,
+            // over the BARGE)
+            Pose1690::Net => [1.4, 2.0 * STAGE, std::f32::consts::PI + NET_BACK],
             // (the PROCESSOR: the wand down and out in front, the ALGAE low, at the opening's height)
             Pose1690::Processor => [1.4, PROC_H, PROC_Q.to_radians()],
         }
@@ -155,8 +156,16 @@ use crate::pieces::ALGAE_R;
 const PROC_Q: f32 = 46.0;
 const PROC_H: f32 = 0.16;
 const PROC_LET_GO: f32 = 51.0;
-/// The NET: the wand flung forward from straight up, letting go this far round (rad)
-const NET_LET_GO: f32 = 0.25;
+/// The NET, a lob: the wand wound back over the top (NET_BACK past straight up, rad), swung forward
+/// at NET_SPEED of its motor's speed (and NET_SPEED squared of its acceleration), letting go
+/// NET_LET_GO short of straight up, the ALGAE ~3 m/s some 17 degrees up: it arcs over the near
+/// side of the NET and drops into its middle. (Flung from straight up at full speed and let go
+/// 0.25 rad round, it went in flat at ~4 m/s, bounced off the far side and back out over the near
+/// one. From 0.5-0.65 rad back, let go 0.25-0.35 rad short, 0.65-0.75 speed, it scores at 6 and 4/8
+/// solver iterations and 0.015/0.03 prediction, from the carpet or the REEF)
+const NET_BACK: f32 = 0.6;
+const NET_LET_GO: f32 = 0.3;
+const NET_SPEED: f32 = 0.7;
 /// how far off a REEF face the bumpers stand to take its ALGAE: the cup pressed a little into it
 const ALGAE_STANDOFF: f32 = 0.11;
 /// An ALGAE off the carpet: how far short of the back bumper an ALGAE the robot's backing into meets
@@ -234,7 +243,7 @@ impl Brain for Orbit {
                 self.throw += io.dt;
                 let q = io.q("wand");
                 let gone = match self.pose {
-                    Pose1690::Net => q < std::f32::consts::PI - NET_LET_GO,
+                    Pose1690::Net => q < std::f32::consts::PI + NET_LET_GO,
                     _ => q > PROC_LET_GO.to_radians(),
                 };
                 self.vacuum = !gone && self.throw < 1.5;
@@ -321,7 +330,7 @@ impl Brain for Orbit {
             Pose1690::Processor if self.throw > 0.0 => (-DOWN, std::f32::consts::FRAC_PI_2),
             _ => (h, q),
         };
-        io.joint("wand").slow = if self.coral { 0.5 } else if self.algae && self.throw <= 0.0 { 0.6 } else { 1.0 };
+        io.joint("wand").slow = if self.coral { 0.5 } else if self.algae && self.throw <= 0.0 { 0.6 } else if self.pose == Pose1690::Net && self.throw > 0.0 { NET_SPEED } else { 1.0 };
         io.go("intake", i);
         // (the two stages share the travel up; below where the CAD has them, the stage is down on
         // the frame and the carriage runs on down it alone)
@@ -362,7 +371,7 @@ pub fn build() -> Build {
         Joint::new("intake", JointKind::Turn(Vector::Z), Parent::Chassis, Pose::from_parts(Vector::new(INTAKE_PIVOT[0], INTAKE_PIVOT[1], 0.0), Rotation::IDENTITY), -0.05, 1.45, 9.0, 60.0, 1.4),
         Joint::new("stage", JointKind::Slide(Vector::Y), Parent::Chassis, Pose::from_parts(Vector::new(PIVOT[0], 0.0, 0.0), Rotation::IDENTITY), 0.0, STAGE, 1.6, 22.0, 0.0),
         Joint::new("carriage", JointKind::Slide(Vector::Y), Parent::Link(1), Pose::IDENTITY, -DEEP, STAGE, 1.6, 22.0, 0.0),
-        Joint::new("wand", JointKind::Turn(Vector::Z), Parent::Link(2), Pose::from_parts(Vector::new(0.0, PIVOT[1], 0.0), Rotation::IDENTITY), -1.7, std::f32::consts::PI + 0.05, 8.0, 50.0, 0.0),
+        Joint::new("wand", JointKind::Turn(Vector::Z), Parent::Link(2), Pose::from_parts(Vector::new(0.0, PIVOT[1], 0.0), Rotation::IDENTITY), -1.7, std::f32::consts::PI + NET_BACK + 0.05, 8.0, 50.0, 0.0),
     ];
     let mut parts: Vec<(Parent, ColliderBuilder, Option<(&'static str, Roller)>)> = Vec::new();
     let roll = |axis: Vector, c: Vector, r: f32, k: f32| Roller::about(axis, c, r, 0.0, k);
