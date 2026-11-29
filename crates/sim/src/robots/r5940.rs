@@ -113,6 +113,8 @@ const ALGAE_NET: f32 = -7.5 / 12.0;
 /// where an ALGAE sits between the squish wheels (the end effector's frame), off to the side the
 /// wheels are on
 const ALGAE_AT: [f32; 3] = [0.27, 0.30, -0.15];
+/// the friction of the frame rail an ALGAE seats on
+const SEAT_MU: f32 = 0.5;
 /// How long the end effector runs out to let a CORAL go
 const EJECT_T: f32 = 0.35;
 /// The least the elevator lifts a CORAL being swung round
@@ -160,7 +162,10 @@ impl Taiyaki {
             // 1 in; PRE_PLACE_NET: -140° at 10.4 in, its throw -130° at 28 in)
             Pose5940::AlgaeReef(high) => { let (q, h) = their(if high { 19.78 } else { 12.0 }, -39.0); [1.4, h, q] }
             Pose5940::PostAlgae(high) => { let (q, h) = their(if high { 16.0 } else { 10.5 }, -90.0); [1.4, h, q] }
-            Pose5940::AlgaeGround => { let (q, h) = their(6.04, 4.48); [1.4, h, q] }
+            // (their 6 in sat the end effector's wheels just over the top of an ALGAE on the carpet
+            // here (our elevator's inches are theirs only roughly, 2 H + 4 cm): 5 in brings them down
+            // onto it, as theirs must)
+            Pose5940::AlgaeGround => { let (q, h) = their(5.0, 4.48); [1.4, h, q] }
             Pose5940::AlgaeHold => { let (q, h) = their(1.0, -90.0); [1.4, h, q] }
             Pose5940::Processor => { let (q, h) = their(1.0, -74.0); [1.4, h, q] }
             Pose5940::Net => { let (q, h) = if self.ascore > NET_WHIP { their(28.0, -130.0) } else { their(10.4, -140.0) }; [1.4, h, q] }
@@ -338,6 +343,8 @@ impl Brain for Taiyaki {
     fn algae_back(&self, _at: crate::robot::AlgaeAt) -> bool { true }
     // (the squish wheels off to the side of its end effector: the ALGAE that far off its middle)
     fn algae_side(&self) -> f32 { ALGAE_AT[2] }
+    // (backed right up to the PROCESSOR's wall, the ALGAE held over its opening, as they score it)
+    fn processor_gap(&self) -> f32 { 0.03 }
     fn standoff(&self) -> f32 {
         // (for a REEF ALGAE, their pickup pose: the robot's middle 21.5 in out from the face (and, in
         // their code, 15 in to the side of a BRANCH, the squish wheels being off to the side of its
@@ -512,13 +519,28 @@ pub fn build() -> Build {
         // one at the head), beside the CORAL's way: they turn against each other, an ALGAE between
         // them pulled in toward the frame (on the motor's other side, 6.66:1); sprung by their squish)
         for (x, y, axis) in [(0.069f32, 0.186f32, -1.0f32), (0.433, 0.135, 1.0)] {
-            let c = Vector::new(x, y, ALGAE_AT[2]);
             let press = (Vector::new(x, y, 0.0) - Vector::new(ALGAE_AT[0], ALGAE_AT[1], 0.0)).normalize();
-            parts.push((Parent::Link(3), cyl_z(0.05, 0.038, c), Some(("algae", roll(Vector::Z * axis, c, 0.038, 1500.0).press(press).travel(0.03)))));
+            // (each arm's pair: two 1 in wide wheels side by side (the CAD's, at z -0.188 and
+            // -0.117), an ALGAE squashed into the gap between them)
+            for z in [-0.188f32, -0.117] {
+                let c = Vector::new(x, y, z);
+                parts.push((Parent::Link(3), cyl_z(0.0125, 0.038, c), Some(("algae", roll(Vector::Z * axis, c, 0.038, 1500.0).press(press).travel(0.03)))));
+            }
         }
-        // (what an ALGAE pulled in between them seats against on the frame isn't modeled: a plate there
-        // caught a CORAL swung out to score. To recheck with the compliant ALGAE)
+        // (what an ALGAE pulled in between them seats against (from the CAD): the H frame's rail on
+        // their side, and the plates each pair hangs on, by the pivot and at the head; all clear of
+        // a CORAL's way)
+        parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.15, 0.012, 0.04).translation(Vector::new(0.20, 0.010, -0.16)).friction(SEAT_MU), None));
+        parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.025, 0.065, 0.018).translation(Vector::new(0.03, 0.07, -0.163)).friction(0.5), None));
+        parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.025, 0.045, 0.018).translation(Vector::new(0.42, 0.045, -0.163)).friction(0.5), None));
     }
+    // (every part's contacts worked out afresh each step: Rapier 0.36 otherwise keeps a pair's
+    // contact points while the two have moved less than 5 cm against each other since it last
+    // looked ("contact recycling"), and a CORAL sliding in along the end effector's 1 cm side
+    // guides, the robot spinning round to score, went 4 cm into one on points that stale and was
+    // squeezed out sideways past its sensor. Pairs whose contacts a hook sees are never recycled;
+    // the rollers' hook leaves these as they are)
+    for p in parts.iter_mut() { p.1 = p.1.clone().active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS); }
     let zones = vec![
         Zone { on: Parent::Link(3), center: Vector::new(HELD[0], HELD[1] + 0.03, 0.0), half: Vector::new(0.04, 0.08, 0.04), ends: false },
         // (high enough to see one wedged nose down in the end effector's mouth)
@@ -527,11 +549,12 @@ pub fn build() -> Build {
         Zone { on: Parent::Chassis, center: Vector::new(0.2, cy, -0.135), half: Vector::new(0.18, 0.06, 0.065), ends: true },
         // (in all the way, against the stop: its middle within 3 cm of where it's held)
         Zone { on: Parent::Link(3), center: Vector::new(HELD[0], HELD[1], 0.0), half: Vector::new(0.04, 0.03, 0.04), ends: false },
-        // (the CANrange on the frame between the wheels, at y 0.06 looking out along +y: an ALGAE's
-        // surface within 10 cm of it, its middle within R + 10 cm; lost past R + 24 cm)
-        // (its cone wide enough to see one off to the side of it, as one on the REEF is)
-        Zone { on: Parent::Link(3), center: Vector::new(ALGAE_AT[0], ALGAE_AT[1] - 0.02, ALGAE_AT[2]), half: Vector::new(0.08, 0.04, 0.12), ends: false },
-        Zone { on: Parent::Link(3), center: Vector::new(ALGAE_AT[0], ALGAE_AT[1] + 0.04, ALGAE_AT[2]), half: Vector::new(0.14, 0.12, 0.2), ends: false },
+        // (the CANrange under the frame between the wheels (the plate at y -0.04 in the CAD), looking
+        // out along +y: it sees a distance, so anything nearer counts too. An ALGAE's surface within
+        // 10 cm of it, its middle within R + 10 cm (seated on the rail, all but in); lost past R + 24
+        // cm. Its cone wide enough to see one off to the side of it, as one on the REEF is)
+        Zone { on: Parent::Link(3), center: Vector::new(ALGAE_AT[0], 0.13, ALGAE_AT[2]), half: Vector::new(0.08, 0.13, 0.12), ends: false },
+        Zone { on: Parent::Link(3), center: Vector::new(ALGAE_AT[0], 0.20, ALGAE_AT[2]), half: Vector::new(0.14, 0.20, 0.2), ends: false },
         // (reaching out for one on the REEF (the end effector at -39°), where one a level up, or down,
         // would be: 0.4 m straight up or down from where it reaches)
         Zone { on: Parent::Link(3), center: Vector::new(0.58, 0.05, 0.0), half: Vector::new(0.15, 0.15, 0.2), ends: false },
