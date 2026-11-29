@@ -83,6 +83,7 @@ fn spawn(mut commands: Commands, sim: Res<Sim>, mut meshes: ResMut<Assets<Mesh>>
     let steel = mat(&mut mats, Color::srgb(0.75, 0.62, 0.82), 0.35, 0.6);
     let net = mats.add(StandardMaterial { base_color: Color::srgba(0.1, 0.1, 0.1, 0.55), alpha_mode: AlphaMode::Blend, double_sided: true, cull_mode: None, ..default() });
     let cage = mat(&mut mats, Color::srgb(0.25, 0.25, 0.28), 0.4, 0.7);
+    let clear = mats.add(StandardMaterial { base_color: Color::srgba(0.85, 0.9, 0.95, 0.12), alpha_mode: AlphaMode::Blend, perceptual_roughness: 0.1, double_sided: true, cull_mode: None, ..default() });
     // the field's colliders (not the carpet slab), each as its shape
     for (h, c) in w.physics.colliders.iter() {
         let Some(parent) = c.parent() else { continue };
@@ -91,6 +92,19 @@ fn spawn(mut commands: Commands, sim: Res<Sim>, mut meshes: ResMut<Assets<Mesh>>
         if !on_fixed && !is_cage { continue }
         let g = c.collision_groups().memberships;
         if let TypedShape::Cuboid(cb) = c.shape().as_typed_shape() { if cb.half_extents.x > 20.0 { continue } }
+        // (an ALLIANCE WALL: diamond plate to 36 in, clear polycarbonate over it, as the drivers see
+        // the field through it; drawn whole it was a grey screen from the Driver Station)
+        if let TypedShape::Cuboid(cb) = c.shape().as_typed_shape() {
+            let p = c.translation();
+            if on_fixed && (p.x.abs() - (sim::field::HL + 0.05)).abs() < 0.01 && (cb.half_extents.y - sim::field::WALL_H / 2.0).abs() < 0.01 {
+                let low = 36.0 * 0.0254;
+                let (hx, hz) = (cb.half_extents.x, cb.half_extents.z);
+                commands.spawn((Mesh3d(meshes.add(Cuboid::new(2.0 * hx, low, 2.0 * hz))), MeshMaterial3d(structure.clone()), Transform::from_xyz(p.x, low / 2.0, p.z)));
+                let up = sim::field::WALL_H - low;
+                commands.spawn((Mesh3d(meshes.add(Cuboid::new(2.0 * hx * 0.2, up, 2.0 * hz))), MeshMaterial3d(clear.clone()), Transform::from_xyz(p.x, low + up / 2.0, p.z), bevy::light::NotShadowCaster));
+                continue;
+            }
+        }
         let Some(mesh) = collider_mesh(c.shape().as_typed_shape()) else { continue };
         let m = if is_cage { cage.clone() } else if g.contains(group::REEF) { steel.clone() } else if c.restitution() < 0.06 && c.friction() > 0.85 { net.clone() } else { structure.clone() };
         commands.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(m), Transform::default(), ColliderView(h)));
