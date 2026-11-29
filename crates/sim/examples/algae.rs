@@ -5,7 +5,10 @@
 //!   curve:   force vs squash, loads on a plate, against the force law worked out statically
 //!   reef:    the field's REEF ALGAE after 10 s, and pulled out of one
 //!   roll:    rolled on the carpet at 2 m/s
-//!   rollers: squeezed between two sprung rollers, then driven through by them
+//!   rollers: squeezed between two sprung rollers, then driven through by them (SPEED=<m/s> their
+//!            surface speed, 3 unless set; FINE=1 every step as it goes through)
+//! HEIGHTS=<m,m,..> the drop heights; SLEEPY=1 with reef: each ALGAE's speed (or z, asleep) as it
+//! settles
 use sim::algae::{self, Soft};
 use sim::field::IN;
 use sim::pieces::{self, ALGAE_MASS, ALGAE_R};
@@ -158,10 +161,10 @@ fn rollers_test() {
         // (closing over the first second to 12 in; at 2 s the rollers run at 3 m/s)
         let gap = gap0 + (12.0 * IN - gap0) * (t / 1.0).min(1.0);
         for &(lb, s) in &links { b.physics.bodies[lb].set_next_kinematic_translation(Vector::new(0.0, y, s * (gap / 2.0 + r))); }
-        let sp = if t > 2.0 { 3.0 } else { 0.0 };
+        let sp = if t > 2.0 { std::env::var("SPEED").ok().and_then(|v| v.parse().ok()).unwrap_or(3.0) } else { 0.0 };
         for &c in &cols { b.rollers.speed(c, sp); }
         b.step();
-        if i % 30 == 29 {
+        if i % 30 == 29 || (std::env::var("FINE").is_ok() && b.t > 2.0 && b.t < 2.12) {
             let bb = &b.physics.bodies[ball];
             let ps = b.soft.patches(ball);
             let give: Vec<String> = cols.iter().map(|&c| { let wb = b.physics.colliders[c].parent().unwrap(); let lb = links.iter().find(|l| b.physics.impulse_joints.attached_joints(wb).any(|(h1, _, _, _)| h1 == l.0)).unwrap().0; format!("{:.1}", (b.physics.bodies[wb].translation().z - b.physics.bodies[lb].translation().z).abs() * 1e3) }).collect();
