@@ -17,7 +17,8 @@ pub struct ControlsPlugin;
 
 impl Plugin for ControlsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Modes>().add_systems(Update, read.before(crate::step));
+        // (not under the menu or the pause menu: shell)
+        app.init_resource::<Modes>().add_systems(Update, read.before(crate::step).run_if(crate::shell::driving));
     }
 }
 
@@ -55,8 +56,10 @@ fn read(keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, mut sim: ResMut<
         let i = sim::robots::ALL.iter().position(|r| r.0 == now).map(|i| (i + 1) % sim::robots::ALL.len()).unwrap_or(0);
         switch.0 = Some(sim::robots::ALL[i].0);
     }
-    // (START / Enter: the match begins; started already, or over, it starts over with the same robot)
-    if hit(GamepadButton::Start) || kh(KeyCode::Enter) || kh(KeyCode::NumpadEnter) {
+    // (START / Enter: the match begins; started already, or over, it starts over with the same robot.
+    // While it's on, START opens the pause menu instead, which can restart it: shell/pause.rs)
+    let live = matches!(sim.0.phase, sim::world::Phase::Auto | sim::world::Phase::Teleop);
+    if (hit(GamepadButton::Start) && !live) || kh(KeyCode::Enter) || kh(KeyCode::NumpadEnter) {
         if sim.0.phase == sim::world::Phase::Pre { sim.0.start(); }
         else if let Some(r) = sim.0.robots.get(you.0) { switch.0 = Some(r.team); }
     }
