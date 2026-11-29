@@ -98,10 +98,7 @@ fn opt_label(id: OptId) -> &'static str {
     }
 }
 
-fn camera_name(m: crate::cam::Mode) -> String {
-    let k = format!("{m:?}");
-    match k.as_str() { "Driver" => "Driver station".into(), "Follow" => "Follow".into(), "Overhead" => "Overhead".into(), "Side" => "Side".into(), _ => k }
-}
+fn camera_name(m: crate::cam::Mode) -> String { m.name().into() }
 
 fn opt_values(id: OptId) -> Vec<(String, String)> {
     let v = |a: &str, b: &str| (a.to_string(), b.to_string());

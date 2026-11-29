@@ -2,6 +2,7 @@
 
 mod cam;
 mod controls;
+mod cutaway;
 mod hud;
 mod look;
 mod shell;
@@ -55,7 +56,7 @@ fn main() {
     .insert_resource(You(0))
     .init_resource::<Switch>()
     .insert_resource(ClearColor(Color::srgb(0.05, 0.05, 0.07)))
-    .add_plugins((view::ViewPlugin, cam::CamPlugin, controls::ControlsPlugin, hud::HudPlugin, shot::ShotPlugin))
+    .add_plugins((view::ViewPlugin, cam::CamPlugin, cutaway::CutawayPlugin, controls::ControlsPlugin, hud::HudPlugin, shot::ShotPlugin))
     .add_plugins(shell::ShellPlugin)
     .add_plugins(look::LookPlugin)
     .add_systems(Update, (switch, step.run_if(shell::running)).chain());
