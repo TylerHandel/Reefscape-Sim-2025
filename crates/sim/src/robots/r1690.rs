@@ -342,6 +342,7 @@ impl Brain for Orbit {
     // (standing off the station as far as puts the folded-up intake's mouth under where one falls
     // out of the chute: it comes out end first and drops nearly straight down)
     fn station_gap(&self) -> f32 { 0.36 }
+    fn algae_back(&self, at: crate::robot::AlgaeAt) -> bool { at == crate::robot::AlgaeAt::Ground } // (off the carpet over its back; the NET and the PROCESSOR in front)
     fn standoff(&self) -> f32 {
         // (the CORAL stands off the cup's face as far as the wand reaches: the robot stands off the
         // face as far as puts it over the tip. For L2 and L3, 2 cm further in: the slanted BRANCH
