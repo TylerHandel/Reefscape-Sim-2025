@@ -33,6 +33,10 @@ fn switch(mut commands: Commands, mut want: ResMut<Switch>, mut sim: ResMut<Sim>
 }
 
 fn main() {
+    // (an installed release: the installer's and updater's hooks run first, and exit when it's one of
+    // theirs)
+    #[cfg(feature = "velopack")]
+    velopack::VelopackApp::build().run();
     let robot = std::env::var("REEF_ROBOT").unwrap_or_else(|_| "2910".into());
     let mut w = World::new(vec![sim::robots::build(&robot)], vec![]);
     // (it waits for START / Enter; a scripted run, or REEF_START=1, starts at once)

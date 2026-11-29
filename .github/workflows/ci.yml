@@ -1,0 +1,78 @@
+# Builds and tests every push and pull request: the workspace's tests (Linux), a headless scripted
+# scene that must end with points on the board (Linux), and a compile check of the app on Windows.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_TOOLCHAIN: "1.100.0"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # (no debug info in CI: the dev profile's Bevy build is several GB with it)
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  test:
+    name: Build and test (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: System libraries (Bevy)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev
+      - name: Rust ${{ env.RUST_TOOLCHAIN }}
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: linux-dev
+      - name: Build
+        run: cargo build --workspace --all-targets --locked
+      - name: Test
+        run: cargo test --workspace --locked
+
+  smoke:
+    name: Headless scene (score L4)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust ${{ env.RUST_TOOLCHAIN }}
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: linux-release-sim
+      - name: Build the scene runner
+        run: cargo build --release --locked -p sim --example scene
+      - name: 2910 takes a CORAL and scores it on L4
+        env:
+          ROBOT: "2910"
+          SCENE: score4
+          NOALGAE: "1"
+          SECONDS: "8"
+        run: |
+          cargo run --release --locked -q -p sim --example scene | tee scene.log
+          last=$(tail -n 1 scene.log)
+          echo "last line: $last"
+          # (e.g. "final: blue 7 coral [0, 0, 0, 1] ...": the match must have points)
+          echo "$last" | grep -Eq '^final: blue [1-9][0-9]*' || { echo "::error::the scene ended without a score: $last"; exit 1; }
+
+  windows:
+    name: Compile check (Windows)
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust ${{ env.RUST_TOOLCHAIN }}
+        shell: bash
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: windows-check
+      - name: Check
+        run: cargo check --workspace --all-targets --locked --features app/velopack

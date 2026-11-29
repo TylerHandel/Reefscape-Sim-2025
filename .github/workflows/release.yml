@@ -1,0 +1,123 @@
+# A release: push a version tag (v1.2.3) and this builds the app for Windows and Linux, packages each
+# with Velopack (a Setup.exe and a portable zip for Windows, an AppImage for Linux, with the update
+# feeds), and publishes them as the tag's GitHub release. See README.md, "Cutting a release".
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions:
+  contents: read
+
+env:
+  RUST_TOOLCHAIN: "1.100.0"
+  VPK_VERSION: "1.2.161"
+  DOTNET_VERSION: "8.0.x"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  PACK_ID: ReefscapeSim
+  PACK_TITLE: REEFSCAPE sim
+
+jobs:
+  pack:
+    name: Pack (${{ matrix.channel }})
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: windows-2025
+            channel: win
+            exe: reefscape-sim.exe
+            icon: packaging/icon.ico
+          - os: ubuntu-24.04
+            channel: linux
+            exe: reefscape-sim
+            icon: packaging/icon.png
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Version from the tag
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "::error::tag $GITHUB_REF_NAME is not vX.Y.Z"; exit 1; }
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+      - name: System libraries (Bevy; mksquashfs for the AppImage)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev squashfs-tools
+      - name: Rust ${{ env.RUST_TOOLCHAIN }}
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-${{ matrix.channel }}
+      - name: Build the app (release, with Velopack's hooks)
+        run: cargo build --release --locked -p app --features velopack
+      - name: Stage the files to ship
+        run: |
+          mkdir -p publish
+          cp "target/release/${{ matrix.exe }}" publish/
+          cp -r assets publish/assets
+          cp README.md DESIGN.md publish/
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+      - name: Velopack (vpk ${{ env.VPK_VERSION }})
+        run: dotnet tool install -g vpk --version "$VPK_VERSION"
+      - name: The last release (for delta updates; none yet is fine)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: vpk download github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --channel "${{ matrix.channel }}" --token "$GITHUB_TOKEN" --outputDir releases || echo "no earlier release to diff against"
+      - name: Pack
+        run: >
+          vpk pack
+          --packId "$PACK_ID"
+          --packVersion "$VERSION"
+          --packTitle "$PACK_TITLE"
+          --packAuthors "REEFSCAPE sim contributors"
+          --packDir publish
+          --mainExe "${{ matrix.exe }}"
+          --icon "${{ matrix.icon }}"
+          --channel "${{ matrix.channel }}"
+          --outputDir releases
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: releases-${{ matrix.channel }}
+          path: releases/
+          if-no-files-found: error
+
+  publish:
+    name: Publish the GitHub release
+    needs: pack
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+      - name: Velopack (vpk ${{ env.VPK_VERSION }})
+        run: dotnet tool install -g vpk --version "$VPK_VERSION"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: releases-*
+          path: artifacts
+      # (each channel uploaded on its own, merged into the one release: its installer, its full
+      # package, its delta from the last release and its update feed)
+      - name: Upload to the release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          pre=()
+          [[ "$GITHUB_REF_NAME" == *-* ]] && pre=(--pre)
+          # (a draft with the Windows files, then the Linux files merged in and the release published)
+          for ch in win linux; do
+            publish=()
+            [[ "$ch" == linux ]] && publish=(--publish)
+            vpk upload github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --token "$GITHUB_TOKEN" \
+              --outputDir "artifacts/releases-$ch" --channel "$ch" --tag "$GITHUB_REF_NAME" \
+              --releaseName "$PACK_TITLE $GITHUB_REF_NAME" --merge "${publish[@]}" "${pre[@]}"
+          done
