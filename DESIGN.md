@@ -116,7 +116,7 @@ the same shot from the other side of your robot, and the drive turns with it):
 
 When an end's solid part (the DRIVER STATIONS' diamond plate under their glass, the CORAL STATIONS)
 is about to come between the camera and your robot, that whole end fades out over a short ramp, so
-it's gone before it would hide your robot. The BARGE's trusses and a REEF's solid column fade to a
+it's gone before it would hide your robot. The BARGE's trusses and a REEF's solid base fade to a
 ghost the same way when they're in the way.
 
 ## HUD

@@ -6,7 +6,7 @@
 //! solid part's top, gone by FADE_END, so it's out by the time it would hide anything.
 //!
 //! The same for the BARGE (its trusses over the middle of the field, when the line runs through
-//! them: Overhead, or a Chase under it) and each REEF's solid column and base (from behind it):
+//! them: Overhead, or a Chase under it) and each REEF's solid base (from behind it):
 //! those only fade to a ghost, so you still see where they are.
 //!
 //! How it fades: the field's worn materials (look/materials.rs FieldMats: the dressing's ALLIANCE
@@ -266,11 +266,11 @@ fn update(
     let bx = barge::FX - HL;
     let r_mid = Vec3::new(r.x, 0.3, r.z);
     want[2] = ramp(|e| hits_box(c, r_mid, Vec3::new(bx - barge::DEPTH / 2.0 - e, barge::TRUSS_LOW - e, -HW - 0.4 - e), Vec3::new(bx + barge::DEPTH / 2.0 + e, barge::TOP + e, HW + 0.4 + e)));
-    // each REEF's column, and its base under the troughs
+    // each REEF's base under the troughs (over it the REEF is open)
     let k30 = std::f32::consts::FRAC_PI_6.cos();
     for (a, o, _, _) in &w.field.reefs {
         let i = if *a == Alliance::Blue { 3 } else { 4 };
-        want[i] = ramp(|e| hits_cylinder(c, r_mid, *o, reef::CORE / k30 + e, reef::CORE_TOP + e) || hits_cylinder(c, r_mid, *o, reef::APOTHEM / k30 + e, reef::TROUGH_EDGE + e));
+        want[i] = ramp(|e| hits_cylinder(c, r_mid, *o, reef::APOTHEM / k30 + e, reef::TROUGH_EDGE + e));
     }
     // (REEF_CUT_LOG=1: the camera, your robot and what each group wants, every 10 frames)
     if std::env::var("REEF_CUT_LOG").is_ok() {

@@ -75,9 +75,6 @@ pub mod reef {
     pub const BASE_TOP: f32 = 11.0 * IN;
     pub const TROUGH_EDGE: f32 = 18.0 * IN;
     pub const TROUGH_DEPTH: f32 = 8.0 * IN;
-    /// the column between the pipes: out from the center to its faces, and its top
-    pub const CORE: f32 = 17.0 * IN;
-    pub const CORE_TOP: f32 = 56.0 * IN;
 }
 
 /// The BARGE (manual 5.4)
@@ -393,10 +390,10 @@ fn build_reef(physics: &mut PhysicsWorld, fixed: RigidBodyHandle, c: Vector, fac
         }
         ColliderBuilder::convex_hull(&pts).expect("hex")
     };
-    // the base under the troughs; the column between the pipes up to where the ALGAE sit
+    // the base under the troughs (over it the REEF is open: its ALGAE rest on a face's pipes and
+    // BRANCHES, nothing behind them)
     physics.insert_collider(hex(reef::APOTHEM - reef::TROUGH_DEPTH, 0.0, reef::TROUGH_EDGE + 0.05).collision_groups(fieldg).friction(0.5), Some(fixed));
     physics.insert_collider(hex(reef::APOTHEM, 0.0, reef::BASE_TOP).collision_groups(fieldg).friction(0.5), Some(fixed));
-    physics.insert_collider(hex(reef::CORE, 0.0, reef::CORE_TOP).collision_groups(fieldg).friction(0.5), Some(fixed));
     for f in faces {
         let out = f.out;
         let along = Vector::new(-out.z, 0.0, out.x);
