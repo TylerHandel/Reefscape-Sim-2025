@@ -29,8 +29,9 @@ const STAGE: f32 = 0.72;
 /// a held CORAL's middle in the end effector's frame (x out along its arm, y square to it; the
 /// CORAL lies along y, its mouth end +y)
 const HELD: [f32; 2] = [0.316, -0.08];
-/// the indexer's floor
-const TRAY: f32 = 0.148;
+/// the indexer's floor (their CAD's is 0.148, level with the frame rails' tops; here 5 mm over the
+/// frame's box, 0.15, so a CORAL rides the tray's belt and slick floors, not the frame box)
+const TRAY: f32 = 0.153;
 /// the end effector's angle (its arm from forward, up +) taking a CORAL off the tray: straight down
 const HANDOFF: f32 = 1.5 * std::f32::consts::PI;
 
