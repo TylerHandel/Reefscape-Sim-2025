@@ -19,6 +19,7 @@
 use bevy::prelude::*;
 use sim::field::{Alliance, HL, HW, IN};
 
+use crate::shell::Screen;
 use crate::{Sim, You};
 
 pub struct CamPlugin;
@@ -79,12 +80,14 @@ pub struct Rig {
     /// your DRIVER STATION: 1, 2 or 3
     pub ds: usize,
     pub snap: bool,
+    /// each camera's field of view times this (the Field of view setting: shell/settings.rs)
+    pub fov_scale: f32,
     /// s since the camera was changed (its name shown a moment)
     changed: f32,
 }
 impl Default for Rig {
     fn default() -> Self {
-        Rig { mode: Mode::Driver, flip: false, pos: Vec3::new(-10.0, 2.0, 0.0), look: Vec3::ZERO, up: Vec3::Y, target: Vec3::ZERO, alliance: Alliance::Blue, ds: 2, snap: true, changed: 0.0 }
+        Rig { mode: Mode::Driver, flip: false, pos: Vec3::new(-10.0, 2.0, 0.0), look: Vec3::ZERO, up: Vec3::Y, target: Vec3::ZERO, alliance: Alliance::Blue, ds: 2, snap: true, fov_scale: 1.0, changed: 0.0 }
     }
 }
 impl Rig {
@@ -165,10 +168,11 @@ fn from_env(mut rig: ResMut<Rig>) {
     if let Some(d) = std::env::var("REEF_DS").ok().and_then(|v| v.trim().parse::<usize>().ok()) { rig.ds = d.clamp(1, 3); }
 }
 
-fn name_toast(mut rig: ResMut<Rig>, time: Res<Time>, mut toast: Query<(&mut Text, &mut TextColor), With<Toast>>) {
-    rig.changed += time.delta_secs();
+fn name_toast(mut rig: ResMut<Rig>, time: Res<Time>, mut toast: Query<(&mut Text, &mut TextColor), With<Toast>>, screen: Res<State<Screen>>) {
+    // (not behind the menu: from when the match is on)
+    if *screen.get() == Screen::Menu { rig.changed = 0.0; } else { rig.changed += time.delta_secs(); }
     let Ok((mut text, mut color)) = toast.single_mut() else { return };
-    let a = (1.0 - (rig.changed - 1.2) / 0.4).clamp(0.0, 1.0);
+    let a = if *screen.get() == Screen::Menu { 0.0 } else { (1.0 - (rig.changed - 1.2) / 0.4).clamp(0.0, 1.0) };
     if a > 0.0 {
         let name = if rig.mode == Mode::Driver { format!("{} {}", rig.mode.name(), rig.ds) } else { rig.mode.name().to_string() };
         let s = if rig.flip { format!("{name} (turned round)") } else { name };
@@ -177,8 +181,18 @@ fn name_toast(mut rig: ResMut<Rig>, time: Res<Time>, mut toast: Query<(&mut Text
     if (color.0.alpha() - a).abs() > 1e-3 { color.0.set_alpha(a); }
 }
 
-pub fn place(mut cams: Query<(&mut Transform, &mut Projection), With<MainCam>>, mut rig: ResMut<Rig>, sim: Res<Sim>, you: Res<You>, time: Res<Time>) {
+#[allow(clippy::too_many_arguments)]
+pub fn place(mut cams: Query<(&mut Transform, &mut Projection), With<MainCam>>, mut rig: ResMut<Rig>, sim: Res<Sim>, you: Res<You>, time: Res<Time>, screen: Res<State<Screen>>, mut menu_yaw: Local<f32>) {
     let Ok((mut t, mut proj)) = cams.single_mut() else { return };
+    // behind the menu: the whole field, circling slowly (REBUILT's camera.rs)
+    if *screen.get() == Screen::Menu {
+        *menu_yaw += 0.04 * time.delta_secs();
+        let eye = Quat::from_euler(EulerRot::YXZ, -0.6 + *menu_yaw, -0.55, 0.0) * Vec3::new(0.0, 0.0, 14.0);
+        *t = Transform::from_translation(eye).looking_at(Vec3::ZERO, Vec3::Y);
+        rig.snap = true;
+        set_fov(&mut proj, 55.0);
+        return;
+    }
     let w = &sim.0;
     let Some(r) = w.robots.get(you.0) else { return };
     let b = &w.physics.bodies[r.body];
@@ -205,8 +219,13 @@ pub fn place(mut cams: Query<(&mut Transform, &mut Projection), With<MainCam>>, 
     // (overhead: downfield up the screen)
     rig.up = if rig.mode == Mode::Overhead && !eye { Vec3::new(if rig.flip { -s } else { s }, 0.0, 0.0) } else { Vec3::Y };
     *t = Transform::from_translation(rig.pos).looking_at(rig.look, rig.up);
-    if let Projection::Perspective(pp) = &mut *proj {
-        let f = fov.to_radians();
+    set_fov(&mut proj, fov * rig.fov_scale);
+}
+
+/// the camera's vertical field of view, degrees
+fn set_fov(proj: &mut Projection, deg: f32) {
+    if let Projection::Perspective(pp) = proj {
+        let f = deg.clamp(20.0, 120.0).to_radians();
         if (pp.fov - f).abs() > 1e-4 { pp.fov = f; }
     }
 }

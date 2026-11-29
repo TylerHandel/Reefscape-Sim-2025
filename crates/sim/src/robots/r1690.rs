@@ -9,6 +9,19 @@
 //!     go over a BRANCH.
 //! The intake's rollers are laid out as 5940's proven intake (a heuristic, as for 1678); the wand
 //! and its cup are the CAD's. The cup holds what it touches while its pump runs (robot.rs).
+//!
+//! ALGAE (their code isn't public: a heuristic, from what the CAD shows): the same cup, in the
+//! middle of the pump's 18 cm housing at the wand's tip, holds an ALGAE by its side.
+//!   - from the REEF: the wand swung out level, the cup at the ALGAE's middle, the robot driving in
+//!     till the cup's on it; held, lifted up off the BRANCHES it rests on, then pulled out, and
+//!     carried on the wand pointing straight up (it swings over the top: nothing in the CAD stops
+//!     it), the ALGAE over the robot's middle;
+//!   - the NET: all the way up, the wand flung forward from straight up, letting go of it a few
+//!     degrees round, so it flies on over the BARGE into the NET;
+//!   - the PROCESSOR: held low out in front, then flicked, the wand swinging up while the elevator
+//!     drops, so it's carried forward level, and let go to roll in through the opening;
+//!   - not off the carpet: the wand at its lowest reaches only a quarter metre off it, over the
+//!     indexer; nor a CORAL and an ALGAE at once (one cup).
 
 use rapier3d::prelude::*;
 use rapier3d::math::{Pose, Rotation, Vector};
@@ -42,9 +55,11 @@ const PLACE: f32 = 0.015;
 const PLACE_L4: f32 = 0.07;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Pose1690 { Stow, Intake, Station, Grab, Level(u8) }
+enum Pose1690 { Stow, Intake, Station, Grab, Level(u8), AlgaeReef(bool), AlgaeHold, Net, Processor }
 
-pub struct Orbit { pose: Pose1690, level: u8, coral: bool, indexed: bool, deb: [f32; 2], vacuum: bool, grab: f32, settle: f32, clear: f32, tries: u8, floor: bool, scoop: f32, gone: f32, release: f32, lower: f32 }
+pub struct Orbit { pose: Pose1690, level: u8, coral: bool, indexed: bool, deb: [f32; 3], vacuum: bool, grab: f32, settle: f32, clear: f32, tries: u8, floor: bool, scoop: f32, gone: f32, release: f32, lower: f32,
+    /// an ALGAE on the cup; how long it's been throwing one (NET, PROCESSOR)
+    algae: bool, throw: f32 }
 
 fn debounce(now: bool, was: bool, t: &mut f32, dt: f32) -> bool {
     if now == was { *t = 0.0; return was }
@@ -82,6 +97,18 @@ impl Orbit {
             // CORAL taken off the tray lifts clear of them)
             Pose1690::Grab => [FOLD, grab.max(-DOWN), 0.0],
             Pose1690::Level(l) => { let (q, h) = level_aim(l); [1.4, h, q] }
+            // (an ALGAE on the REEF: the wand swung out level, the cup at the ALGAE's middle, then,
+            // held, lifted up off the BRANCHES it rests on before it's pulled out)
+            Pose1690::AlgaeReef(high) => {
+                let y = if high { ALGAE_HIGH } else { ALGAE_LOW } + if self.algae { 0.15 } else { 0.0 };
+                [1.4, (y - PIVOT[1]).clamp(-DOWN, 2.0 * STAGE - DOWN), std::f32::consts::FRAC_PI_2]
+            }
+            // (held: the wand straight up, the ALGAE on top over the robot's middle)
+            Pose1690::AlgaeHold => [1.4, 0.0, std::f32::consts::PI],
+            // (the NET: all the way up, the wand up; it's flung off forward, over the BARGE)
+            Pose1690::Net => [1.4, 2.0 * STAGE, std::f32::consts::PI],
+            // (the PROCESSOR: the wand down and out in front, the ALGAE low, at the opening's height)
+            Pose1690::Processor => [1.4, PROC_H, PROC_Q.to_radians()],
         }
     }
 }
@@ -93,6 +120,26 @@ const Z_INDEX: usize = 1;
 const Z_FRONT: usize = 2;
 const Z_BACK: usize = 3;
 const Z_FLOOR: usize = 4;
+/// (and an ALGAE on the cup; with the wand out level at the REEF, where one would be a level up or
+/// down: as 2910's, their code would know which level a face's ALGAE is at; here, by seeing it)
+const Z_ALGAE: usize = 5;
+const Z_ALGAE_UP: usize = 6;
+const Z_ALGAE_DOWN: usize = 7;
+/// where the REEF's ALGAE sit (their middles, low and high, settled down onto their BRANCHES)
+const ALGAE_LOW: f32 = 34.3 * crate::field::IN - 0.045;
+const ALGAE_HIGH: f32 = 50.0 * crate::field::IN - 0.045;
+use crate::pieces::ALGAE_R;
+/// The PROCESSOR (a heuristic: the robot stands 0.4 m off it): the ALGAE held low out in front, the
+/// wand at PROC_Q and the elevator at PROC_H; then flung, the wand swinging up and on while the
+/// elevator drops, so it's carried forward level, and let go at PROC_LET_GO, rolling in through the
+/// opening
+const PROC_Q: f32 = 46.0;
+const PROC_H: f32 = 0.16;
+const PROC_LET_GO: f32 = 51.0;
+/// The NET: the wand flung forward from straight up, letting go this far round (rad)
+const NET_LET_GO: f32 = 0.25;
+/// how far off a REEF face the bumpers stand to take its ALGAE: the cup pressed a little into it
+const ALGAE_STANDOFF: f32 = 0.11;
 
 impl Brain for Orbit {
     fn update(&mut self, io: &mut Io) {
@@ -105,7 +152,21 @@ impl Brain for Orbit {
         if self.indexed || self.coral || !io.near_station { self.scoop = 0.0; }
         self.floor = io.near_station && io.has(Z_FLOOR, Kind::Coral) && self.scoop < 2.5;
         if self.floor { self.scoop += io.dt; }
-        if let Some(l) = c.level { self.level = l; if self.coral { self.pose = Pose1690::Level(l); } }
+        // (the ALGAE: on the cup, the pump running)
+        self.algae = debounce(io.has(Z_ALGAE, Kind::Algae) && self.vacuum, self.algae, &mut self.deb[2], io.dt);
+        if let Some(l) = c.level {
+            self.level = l;
+            if self.algae {
+                if l == 4 { self.pose = Pose1690::Net; } else if l == 1 { self.pose = Pose1690::Processor; }
+            } else if self.coral { self.pose = Pose1690::Level(l); }
+            else if (l == 2 || l == 3) && self.release <= 0.0 { self.pose = Pose1690::AlgaeReef(l == 3); }
+        }
+        if let Pose1690::AlgaeReef(high) = self.pose {
+            if !self.algae && !high && io.has(Z_ALGAE_UP, Kind::Algae) { self.pose = Pose1690::AlgaeReef(true); }
+            if !self.algae && high && io.has(Z_ALGAE_DOWN, Kind::Algae) { self.pose = Pose1690::AlgaeReef(false); }
+        }
+        let algae_pose = matches!(self.pose, Pose1690::AlgaeReef(_) | Pose1690::AlgaeHold | Pose1690::Net | Pose1690::Processor);
+        if c.score && self.algae && matches!(self.pose, Pose1690::Net | Pose1690::Processor) && self.throw <= 0.0 { self.throw = 1e-4; }
         let (mut intake_w, mut index_w) = (0.0f32, 0.0f32);
         // (scoring: the CORAL let down onto the BRANCH's tip first, so the tip's up inside its mouth,
         // then let go)
@@ -114,7 +175,24 @@ impl Brain for Orbit {
             self.lower -= io.dt;
             if self.lower <= 0.0 { self.release = 0.4; }
         }
-        if self.release > 0.0 {
+        if algae_pose && !self.coral {
+            // (the ALGAE: the pump on reaching for one and holding it; flung, let go part way round)
+            self.vacuum = true;
+            if self.throw > 0.0 {
+                self.throw += io.dt;
+                let q = io.q("wand");
+                let gone = match self.pose {
+                    Pose1690::Net => q < std::f32::consts::PI - NET_LET_GO,
+                    _ => q > PROC_LET_GO.to_radians(),
+                };
+                self.vacuum = !gone && self.throw < 1.5;
+                if !self.vacuum && self.throw > 0.6 { self.throw = 0.0; self.algae = false; self.deb[2] = 0.0; self.pose = Pose1690::Stow; }
+            }
+            // (pulled off the REEF: once it's backed away, up over the robot)
+            if self.algae && matches!(self.pose, Pose1690::AlgaeReef(_)) && io.reef_gap > 0.35 { self.pose = Pose1690::AlgaeHold; }
+            // (one lost: back to stowed)
+            if !self.algae && !matches!(self.pose, Pose1690::AlgaeReef(_)) && self.throw <= 0.0 { self.pose = Pose1690::Stow; }
+        } else if self.release > 0.0 {
             // (the pump off and the cup vented: the CORAL drops)
             self.release -= io.dt;
             self.vacuum = false;
@@ -156,6 +234,13 @@ impl Brain for Orbit {
             if self.gone > 0.3 && (io.reef_gap > 0.5 || self.gone > 4.0) { self.pose = Pose1690::Stow; }
         } else { self.gone = 0.0; }
         let [i, h, q] = self.joints_for(self.pose);
+        // (throwing an ALGAE: the wand swung hard on round (the elevator dropping with it, at the
+        // PROCESSOR), letting go part way)
+        let (h, q) = match self.pose {
+            Pose1690::Net if self.throw > 0.0 => (h, std::f32::consts::FRAC_PI_2),
+            Pose1690::Processor if self.throw > 0.0 => (-DOWN, std::f32::consts::FRAC_PI_2),
+            _ => (h, q),
+        };
         let now = io.q("stage") + io.q("carriage");
         // (a CORAL still down over the tray stays down there while the robot's driving or turning
         // fast: lifted high on the wand and swung, it would be flung off the cup)
@@ -173,7 +258,12 @@ impl Brain for Orbit {
         // (up first, then the swing; on the way down, the swing back first)
         let q = if h > now + 0.15 { io.q("wand") } else { q };
         let h = if h < now - 0.05 && (io.q("wand") - q).abs() > 0.3 { now } else { h };
-        io.joint("wand").slow = if self.coral { 0.5 } else { 1.0 };
+        // (a throw: both at once)
+        let (h, q) = match self.pose {
+            Pose1690::Processor if self.throw > 0.0 => (-DOWN, std::f32::consts::FRAC_PI_2),
+            _ => (h, q),
+        };
+        io.joint("wand").slow = if self.coral { 0.5 } else if self.algae && self.throw <= 0.0 { 0.6 } else { 1.0 };
         io.go("intake", i);
         io.go("stage", h / 2.0);
         io.go("carriage", h / 2.0);
@@ -184,8 +274,9 @@ impl Brain for Orbit {
         io.spin("funnel_r", index_w * 1.2);
         io.spin("funnel_l", index_w);
         io.spin("cup", if self.vacuum { 1.0 } else { 0.0 });
+        if std::env::var("DBG1690").is_ok() { eprintln!("pose {:?} coral {} algae {} vac {} throw {:.2} seen {} gap {:.2} h {:.2} q {:.2}", self.pose, self.coral, self.algae, self.vacuum, self.throw, io.has(Z_ALGAE, Kind::Algae), io.reef_gap, now, io.q("wand")); }
     }
-    fn holding(&self) -> (bool, bool) { (self.coral, false) }
+    fn holding(&self) -> (bool, bool) { (self.coral, self.algae) }
     fn level(&self) -> u8 { self.level }
     fn wants_coral(&self) -> bool { !self.coral && !self.indexed && !self.floor }
     // (standing off the station as far as puts the folded-up intake's mouth under where one falls
@@ -196,6 +287,7 @@ impl Brain for Orbit {
         // face as far as puts it over the tip. For L2 and L3, 2 cm further in: the slanted BRANCH
         // runs on in from its tip, and the CORAL's wall on that side has that much more room before
         // it meets it. L1: the CORAL over the trough, inside its lip)
+        if !self.coral && matches!(self.pose, Pose1690::AlgaeReef(_)) { return ALGAE_STANDOFF; }
         if self.level == 1 { return 0.08; }
         let tip = HALF + crate::robot::BUMPER_T + 0.051;
         let inward = if matches!(self.level, 2 | 3) { 0.02 } else { 0.0 };
@@ -208,7 +300,7 @@ pub fn build() -> Build {
         Joint::new("intake", JointKind::Turn(Vector::Z), Parent::Chassis, Pose::from_parts(Vector::new(INTAKE_PIVOT[0], INTAKE_PIVOT[1], 0.0), Rotation::IDENTITY), -0.05, 1.45, 9.0, 60.0, 1.4),
         Joint::new("stage", JointKind::Slide(Vector::Y), Parent::Chassis, Pose::from_parts(Vector::new(PIVOT[0], 0.0, 0.0), Rotation::IDENTITY), -DOWN / 2.0, STAGE, 1.6, 22.0, 0.0),
         Joint::new("carriage", JointKind::Slide(Vector::Y), Parent::Link(1), Pose::IDENTITY, -DOWN / 2.0, STAGE, 1.6, 22.0, 0.0),
-        Joint::new("wand", JointKind::Turn(Vector::Z), Parent::Link(2), Pose::from_parts(Vector::new(0.0, PIVOT[1], 0.0), Rotation::IDENTITY), -1.7, 1.7, 8.0, 50.0, 0.0),
+        Joint::new("wand", JointKind::Turn(Vector::Z), Parent::Link(2), Pose::from_parts(Vector::new(0.0, PIVOT[1], 0.0), Rotation::IDENTITY), -1.7, std::f32::consts::PI + 0.05, 8.0, 50.0, 0.0),
     ];
     let mut parts: Vec<(Parent, ColliderBuilder, Option<(&'static str, Roller)>)> = Vec::new();
     let roll = |axis: Vector, c: Vector, r: f32, k: f32| Roller::about(axis, c, r, 0.0, k);
@@ -324,12 +416,18 @@ pub fn build() -> Build {
     parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.012, (WAND - 0.03) / 2.0, 0.012).translation(Vector::new(0.0, -(WAND - 0.03) / 2.0, 0.06)), None));
     let cup = Vector::new(0.0, -WAND + 0.01, 0.0);
     parts.push((Parent::Link(3), ColliderBuilder::cylinder(0.01, 0.033).translation(cup), Some(("cup", Roller::belt(Vector::X, 0.0, 0.0).suction().grip(1.2)))));
+    // (the pump's housing round the cup (18 cm across, in their CAD) isn't modeled: a CORAL on the
+    // cup swung hard against it was knocked crooked; an ALGAE on the cup is held where it touches)
     let zones = vec![
         Zone { on: Parent::Link(3), center: Vector::new(0.0, -WAND - CORAL_OR, 0.0), half: Vector::new(0.06, 0.04, 0.06), ends: false },
         Zone { on: Parent::Chassis, center: Vector::new(0.0, TRAY + CORAL_OR, 0.0), half: Vector::new(0.05, 0.05, 0.05), ends: false },
         Zone { on: Parent::Chassis, center: Vector::new(CORAL_LEN_HALF - 0.02, TRAY + CORAL_OR, 0.0), half: Vector::new(0.03, 0.012, 0.015), ends: true },
         Zone { on: Parent::Chassis, center: Vector::new(-CORAL_LEN_HALF + 0.02, TRAY + CORAL_OR, 0.0), half: Vector::new(0.03, 0.012, 0.015), ends: true },
         Zone { on: Parent::Chassis, center: Vector::new(0.66, 0.06, 0.0), half: Vector::new(0.16, 0.06, 0.3), ends: true },
+        // (an ALGAE against the cup: its middle a radius off the cup's face)
+        Zone { on: Parent::Link(3), center: Vector::new(0.0, -WAND - ALGAE_R - 0.01, 0.0), half: Vector::new(0.08, 0.025, 0.08), ends: false },
+        Zone { on: Parent::Link(3), center: Vector::new(0.40, -WAND - ALGAE_R, 0.0), half: Vector::new(0.12, 0.2, 0.15), ends: false },
+        Zone { on: Parent::Link(3), center: Vector::new(-0.40, -WAND - ALGAE_R, 0.0), half: Vector::new(0.12, 0.2, 0.15), ends: false },
     ];
     Build {
         team: "1690",
@@ -342,7 +440,7 @@ pub fn build() -> Build {
         joints,
         parts,
         zones,
-        brain: Box::new(Orbit { pose: Pose1690::Stow, level: 4, coral: false, indexed: false, deb: [0.0; 2], vacuum: false, grab: 0.0, settle: 0.0, clear: 0.0, tries: 0, floor: false, scoop: 0.0, gone: 0.0, release: 0.0, lower: 0.0 }),
+        brain: Box::new(Orbit { pose: Pose1690::Stow, level: 4, coral: false, indexed: false, deb: [0.0; 3], vacuum: false, grab: 0.0, settle: 0.0, clear: 0.0, tries: 0, floor: false, scoop: 0.0, gone: 0.0, release: 0.0, lower: 0.0, algae: false, throw: 0.0 }),
     }
 }
 
