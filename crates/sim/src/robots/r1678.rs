@@ -194,8 +194,8 @@ impl Brain for Citrus {
     fn wants_coral(&self) -> bool { !self.coral && !self.indexed }
     fn scores_back(&self) -> bool { true }
     // (close, so one sliding off the chute drops in over the intake into the tray, its lower end
-    // just ahead of the feed wheels)
-    fn station_gap(&self) -> f32 { 0.075 }
+    // just ahead of the feed wheels; at 10.5 cm, in the middle of a run of gaps that work)
+    fn station_gap(&self) -> f32 { 0.105 }
     fn standoff(&self) -> f32 {
         // (its pivot is where it is: the robot stands off the face as far as puts the CORAL there)
         let (q, x, _) = level_aim(self.level);
@@ -240,9 +240,10 @@ pub fn build() -> Build {
             parts.push((Parent::Link(0), cyl_z(0.14, 0.051, c), Some(("intake", roll(-Vector::Z, c, 0.051, 2500.0).press(Vector::Y).travel(0.02)))));
         }
         // (the plate from the flex wheels onto the tray; the side plates; the wedges to the indexer)
-        // (a ramp from among the flex wheels (its front edge under their tops, so a CORAL rolls off
-        // them onto it) up over the bumper to the tray)
-        let (x0, y0, x1, y1) = (0.50f32, 0.133f32, 0.37f32, TRAY);
+        // (a ramp from among the flex wheels (its front edge 1.4 cm under their tops, so a CORAL
+        // rolls off them onto it: one coming end first, its end only a few mm over the edge, was
+        // stopped dead by it) up over the bumper to the tray)
+        let (x0, y0, x1, y1) = (0.48f32, 0.125f32, 0.37f32, TRAY);
         let slope = (y1 - y0).atan2(x1 - x0);
         let n = Vector::new(-slope.sin(), slope.cos(), 0.0) * if slope.cos() < 0.0 { -1.0 } else { 1.0 };
         parts.push((Parent::Link(0), ColliderBuilder::cuboid(((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt() / 2.0 + 0.005, 0.006, 0.30)
