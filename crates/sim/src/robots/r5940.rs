@@ -70,17 +70,28 @@ fn level_aim(l: u8) -> (f32, f32, f32) {
     let tip = -(HALF + crate::robot::BUMPER_T + 0.051);
     match l {
         4 => (180.0 * d, tip, reef::L4_TOP + 0.15 + 0.03),
-        1 => (180.0 * d, tip + 0.05, 0.62),
+        // (the arm tipped up 45° off straight back, the bumpers on the face: the CORAL slants down
+        // toward the REEF, its lower end over the trough's lip, and runs out down into the trough)
+        1 => { let q = 135.0 * d; (q, held_at(q).0, 0.78) }
         _ => {
             // (as steep as lets its pivot, where it is, reach out over the tip: the CORAL's axis
-            // through the tip, the tip 13 cm up inside its mouth)
+            // through the tip, its lower end carried 4 cm over the tip coming in, so the tip
+            // doesn't catch its wall; scoring lowers it onto the tip (PLACE) and then lets it go)
             let h = if l == 2 { reef::L2_TIP } else { reef::L3_TIP };
             let q = 165.0 * d;
             let a = (-q.sin(), q.cos());
-            (q, tip - 0.13 * a.0, h - 0.13 * a.1)
+            (q, tip - 0.13 * a.0, h - 0.13 * a.1 + PLACE)
         }
     }
 }
+
+/// How far scoring at L2/L3 lowers a CORAL onto the tip before letting it go, and how long that takes
+const PLACE: f32 = 0.06;
+const PLACE_T: f32 = 0.3;
+/// How long the end effector runs out to let a CORAL go
+const EJECT_T: f32 = 0.35;
+/// The least the elevator lifts a CORAL being swung round
+const SWING: f32 = 0.45;
 
 impl Taiyaki {
     /// intake angle, elevator height, pivot angle
@@ -107,10 +118,12 @@ impl Brain for Taiyaki {
         if let Some(l) = c.level { self.level = l; if self.coral { self.pose = Pose5940::Level(l); } }
         // the rollers: intake, indexer, end effector (+: CORAL out of its mouth; ALGAE in)
         let (mut intake_w, mut index_w, mut ee_w) = (0.0f32, 0.0f32, 0.0f32);
-        if c.score { self.eject = 0.35; }
+        let places = matches!(self.pose, Pose5940::Level(2 | 3)) && self.coral;
+        if c.score && self.eject <= 0.0 { self.eject = if places { PLACE_T + EJECT_T } else { EJECT_T }; }
         if self.eject > 0.0 {
             self.eject -= io.dt;
-            ee_w = 3.0;
+            // (lowering it onto the tip first, still held)
+            ee_w = if self.eject > EJECT_T && places { -1.0 } else { 3.0 };
         } else if self.clear > 0.0 {
             // (jammed: as their code does, everything runs backward a moment, spitting it back out
             // the intake to be taken again)
@@ -136,10 +149,13 @@ impl Brain for Taiyaki {
             self.gone += io.dt;
             if self.gone > 0.3 && (io.reef_gap > 0.6 || self.gone > 4.0) { self.pose = Pose5940::Stow; }
         } else { self.gone = 0.0; }
-        let [i, h, p] = self.joints_for(self.pose);
+        let [i, mut h, p] = self.joints_for(self.pose);
+        if self.eject > 0.0 && matches!(self.pose, Pose5940::Level(2 | 3)) { h = (h - PLACE).max(0.0); }
         // (going up, the end effector turns once the elevator has lifted it clear of the robot;
         // coming down, the elevator waits on the end effector)
         let now = io.q("stage") + io.q("carriage");
+        // (swinging a CORAL round, the elevator up enough that its end clears the bumpers)
+        if self.coral && (io.q("pivot") - p).abs() > 0.25 { h = h.max(SWING); }
         let p = if h > now + 0.15 { io.q("pivot") } else { p };
         let h = if h < now - 0.05 && (io.q("pivot") - p).abs() > 0.3 { now } else { h };
         // (carrying a CORAL, the pivot swings it gently: flung, it would pull out past the wheel)
