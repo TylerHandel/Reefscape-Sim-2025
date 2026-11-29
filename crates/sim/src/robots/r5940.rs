@@ -282,7 +282,7 @@ pub fn build() -> Build {
         // a CORAL's way, pushed back by one coming in; bent away at the mouth)
         let px = hx - CORAL_OR + 0.003;
         let (y0, y1) = (hy - 0.156, 0.0);
-        let plate = Roller::belt(Vector::Y, 0.0, 7000.0).press(-Vector::X).travel(0.03).grip(1.0);
+        let plate = Roller::belt(Vector::Y, 0.0, 4000.0).press(-Vector::X).travel(0.03).grip(1.0);
         parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.006, (y1 - y0) / 2.0, 0.05).translation(Vector::new(px - 0.006, (y0 + y1) / 2.0, 0.0)), Some(("ee", plate))));
         let fl = 0.6f32;
         parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.006, 0.04, 0.05).position(Pose::from_parts(Vector::new(px - 0.006 - 0.04 * fl.sin(), y1 + 0.04 * fl.cos(), 0.0), Rotation::from_rotation_z(fl))), Some(("ee", plate))));
