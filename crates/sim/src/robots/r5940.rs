@@ -18,9 +18,11 @@
 //! The CORAL goes intake to indexer to end effector by its wheels alone.
 //!
 //! ALGAE, as their code (Superstructure, EndEffector, Constants) does it: the end effector's one
-//! motor runs the squish wheels backward of its CORAL direction (6.66:1: in at full, held at 8%,
+//! motor (a Kraken X60, 60 A stator limit: a real motor here, whose wheels slow and stall under
+//! load) runs the squish wheels backward of its CORAL direction (6.66:1: in at full, held at 8%,
 //! out at 30% at the PROCESSOR, 7.5 V at the NET, 80% otherwise); their algae CANrange (seen within
-//! 10 cm through a 0.15 s debounce, lost past 24 cm) says whether it has one. Its poses are theirs
+//! 10 cm through a 0.15 s debounce, lost past 24 cm) says whether it has one, and, taking one, their
+//! stall check on that motor (over 20 A, under 50 rps, for 0.25 s) that it's in. Its poses are theirs
 //! (their pivot angles as turns from the handoff, as for the CORAL; their elevator's inches, about
 //! half the carriage's travel, as 2 H + 4 cm, as their L2-L4 heights come out against ours):
 //! GRABBING_ALGAE (-39 deg, 19.8 in for L3, 12 in for L2), then POST_ALGAE_IDLE (-90 deg up, 16 / 10.5
@@ -39,7 +41,7 @@ use crate::drive::DriveCfg;
 use crate::field::reef;
 use crate::pieces::{Kind, CORAL_OR};
 use crate::robot::{Brain, Build, Io, Joint, JointKind, Parent, Zone};
-use crate::rollers::Roller;
+use crate::rollers::{MotorKind, Roller};
 
 /// the frame's half length (29.5 in square)
 const HALF: f32 = 0.375;
@@ -62,7 +64,7 @@ enum Pose5940 { Stow, Intake, Level(u8), AlgaeReef(bool), AlgaeGround, PostAlgae
 pub struct Taiyaki { pose: Pose5940, level: u8, eject: f32, coral: bool, indexed: bool, gone: f32, deb: [f32; 2], jam: f32, clear: f32, unseated: f32,
     /// an ALGAE held (their algae CANrange); scoring one: how long it's been at it (the NET's whip,
     /// throw and spit; the PROCESSOR's spit)
-    algae: bool, adeb: f32, ascore: f32 }
+    algae: bool, adeb: f32, ascore: f32, stall: f32 }
 
 fn debounce(now: bool, was: bool, t: &mut f32, dt: f32) -> bool {
     if now == was { *t = 0.0; return was }
@@ -86,11 +88,11 @@ fn lift(q: f32, y: f32) -> f32 { (y - held_at(q).1).clamp(0.0, 2.0 * STAGE) }
 /// tips up, slanting the CORAL down toward the tip, which goes in its mouth. L1: over the trough.
 fn level_aim(l: u8) -> (f32, f32, f32) {
     if l >= 2 { return code_aim(l); }
-    // (L1: the arm tipped up 45° off straight back, the bumpers on the face: the CORAL slants down
+    // (L1: the arm tipped up 30° off straight back, the bumpers on the face: the CORAL slants down
     // toward the REEF, its lower end over the trough's lip, and runs out down into the trough. Their
     // code's L1 (171° from the handoff) swings a CORAL round so far it twists out here)
-    let q = 135.0 * std::f32::consts::PI / 180.0;
-    (q, held_at(q).0, 0.78)
+    let q = 150.0 * std::f32::consts::PI / 180.0;
+    (q, held_at(q).0, 0.75)
 }
 
 /// Their ALGAE poses (Superstructure: elevator inches, pivot degrees), as ours (their angle a is our
@@ -100,10 +102,28 @@ fn their(inches: f32, deg: f32) -> (f32, f32) {
     let d = std::f32::consts::PI / 180.0;
     (HANDOFF - (93.0 - deg) * d, (2.0 * inches * crate::field::IN + 0.04).clamp(0.0, 2.0 * STAGE))
 }
-/// the ALGAE squish wheels' surface speed with the motor full (3 in wheels, 6.66:1 off a Kraken
-/// X60), and the end effector's CORAL wheels' (here: their spit, 0.6, at 3 m/s)
-const ALGAE_FULL: f32 = 3.6;
-const CORAL_FULL: f32 = 5.0;
+/// The end effector's one motor, turning its CORAL wheels and its ALGAE squish wheels both: a
+/// Kraken X60 on a Talon FX (EndEffector.java: `new TalonFX(17, "rio")`), without FOC (their code
+/// asks for none: it runs even its swerve's closed loops as Voltage, not the Pro-only
+/// TorqueCurrentFOC), its stator current limited to 60 A (EndEffector.configureMotors:
+/// `StatorCurrentLimit = 60`) and its supply to Phoenix 6's default 70 A (the CurrentLimitsConfigs
+/// they apply leaves the supply limit as constructed). The 3 in squish wheels 6.66:1 off it; the 2 in
+/// CORAL wheels about 3.14:1 (no ratio for them in their code or CAD: what gives the 5 m/s at full
+/// these wheels had before, their 0.6 spit about 3 m/s)
+const EE_MOTOR: MotorKind = MotorKind::KRAKEN_X60;
+const EE_STATOR: f32 = 60.0;
+const EE_SUPPLY: f32 = 70.0;
+const ALGAE_RATIO: f32 = 6.66;
+const CORAL_RATIO: f32 = 3.14;
+const CORAL_WHEEL: f32 = 0.025;
+/// the CORAL wheels' surface speed with the motor turning free at the battery's volts (m/s)
+fn coral_free() -> f32 { let k = EE_MOTOR; k.kv() * (crate::rollers::BATTERY - k.r() * k.free_a) / CORAL_RATIO * CORAL_WHEEL }
+/// their EndEffector.detectPieceStall: a piece is in when the motor's stator current is over 20 A
+/// with it turning slower than 50 rps, for 0.25 s (CURRENT_THRESHOLD, VELOCITY_THRESHOLD,
+/// DETECTION_TIME)
+const STALL_A: f32 = 20.0;
+const STALL_RPS: f32 = 50.0;
+const STALL_T: f32 = 0.25;
 /// their EndEffector's ALGAE duty cycles (+: in): taking one, holding it, the PROCESSOR, the NET
 /// (7.5 V), any other spit
 const ALGAE_IN: f32 = 1.0;
@@ -203,7 +223,15 @@ impl Brain for Taiyaki {
         self.indexed = debounce(io.has(Z_INDEX, Kind::Coral), self.indexed, &mut self.deb[1], io.dt);
         // (their algae CANrange: an ALGAE's seen once it's within 10 cm, lost once it's past 24 cm,
         // through their 0.15 s debounce)
-        let seen = io.has(if self.algae { Z_ALGAE_HELD } else { Z_ALGAE }, Kind::Algae);
+        // (and taking one, as their detectPieceStall sees a piece in, by the motor's current and speed
+        // (Io::load): the ALGAE pulled in till it stalls the wheels, not let go to the hold as soon
+        // as it's in front of the sensor, half in. Their code has that check but its ALGAE states
+        // read only the CANrange)
+        let mut seen = io.has(if self.algae { Z_ALGAE_HELD } else { Z_ALGAE }, Kind::Algae);
+        if let Some(l) = io.load("ee") {
+            if l.stator.abs() > STALL_A && l.rps.abs() < STALL_RPS { self.stall += io.dt; } else { self.stall = 0.0; }
+            if !self.algae { seen = seen && self.stall > STALL_T; }
+        }
         self.algae = debounce_algae(seen, self.algae, &mut self.adeb, io.dt);
         if let Some(l) = c.level {
             self.level = l;
@@ -256,7 +284,7 @@ impl Brain for Taiyaki {
         if c.score && self.eject <= 0.0 && algae_duty.is_none() { self.eject = EJECT_T; }
         if let Some(duty) = algae_duty {
             // (the one motor: the CORAL wheels turn with the ALGAE wheels, idle)
-            ee_w = duty * CORAL_FULL;
+            ee_w = duty * coral_free();
             // (holding an ALGAE it can still take a CORAL into its indexer (IDLE_HAS_ALGAE), where it
             // waits)
             if c.intake && !c.algae_mode && self.algae && !self.indexed { intake_w = 4.0; index_w = 3.0; }
@@ -331,8 +359,10 @@ impl Brain for Taiyaki {
         // back, turning it)
         let across = io.has(Z_ACROSS, Kind::Coral) && !io.has(Z_HELD, Kind::Coral);
         io.spin("funnel_l", if across && index_w > 0.0 { -index_w * 0.8 } else { index_w });
-        io.spin("ee", ee_w);
-        io.spin("algae", ee_w / CORAL_FULL * ALGAE_FULL);
+        // (the end effector's one motor: an ALGAE duty as their DutyCycleOut gives it, the duty times
+        // the battery's volts (the NET's 7.5 V a VoltageOut); a CORAL wheel speed as the volts that
+        // give it unloaded)
+        io.volts("ee", ee_w / coral_free() * crate::rollers::BATTERY);
         if std::env::var("DBG5940").is_ok() { eprintln!("  algae {} seen {} {} pose {:?} ascore {:.2} h {:.2} q {:.0}", self.algae, io.has(Z_ALGAE, Kind::Algae), io.has(Z_ALGAE_HELD, Kind::Algae), self.pose, self.ascore, now, io.q("pivot").to_degrees()); }
     }
     fn holding(&self) -> (bool, bool) { (self.coral, self.algae) }
@@ -470,18 +500,21 @@ pub fn build() -> Build {
         // slot, so a CORAL's end coming back climbs onto it, and squeezes it against the plate)
         for (x, k) in [(0.392f32, 2500.0f32), (0.444, 2500.0)] {
             let c = Vector::new(x, -0.045, 0.0);
-            parts.push((Parent::Link(3), cyl_z(0.045, 0.025, c), Some(("ee", roll(-Vector::Z, c, 0.025, k).press(Vector::X).travel(0.012)))));
+            let w = roll(-Vector::Z, c, CORAL_WHEEL, k).press(Vector::X).travel(0.012).motor(EE_MOTOR, CORAL_RATIO, 1.0).limits(EE_STATOR, EE_SUPPLY);
+            parts.push((Parent::Link(3), cyl_z(0.045, CORAL_WHEEL, c), Some(("ee", w))));
         }
         // (the far side: in the CAD a plate. Modeled as a belt run with the wheel (a heuristic: one
         // wheel against a plate grips a CORAL by friction the wheel's motor works against, which
         // this gives without the drag of a plate a CORAL comes in along). Sprung, resting 3 mm into
-        // a CORAL's way, pushed back by one coming in; bent away at the mouth)
+        // a CORAL's way, pushed back by one coming in)
         let px = hx - CORAL_OR + 0.003;
         let (y0, y1) = (hy - 0.156, 0.0);
-        let plate = Roller::belt(Vector::Y, 0.0, 4000.0).press(-Vector::X).travel(0.03).grip(1.0);
+        // (on the motor as the wheel is, at its surface speed)
+        let plate = Roller::belt(Vector::Y, 0.0, 4000.0).press(-Vector::X).travel(0.03).grip(1.0).pulley(CORAL_WHEEL).motor(EE_MOTOR, CORAL_RATIO, 1.0).limits(EE_STATOR, EE_SUPPLY);
         parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.006, (y1 - y0) / 2.0, 0.05).translation(Vector::new(px - 0.006, (y0 + y1) / 2.0, 0.0)), Some(("ee", plate))));
-        let fl = 0.6f32;
-        parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.006, 0.04, 0.05).position(Pose::from_parts(Vector::new(px - 0.006 - 0.04 * fl.sin(), y1 + 0.04 * fl.cos(), 0.0), Rotation::from_rotation_z(fl))), Some(("ee", plate))));
+        // (no flare bent back off its end at the mouth: the CAD's plate ends there, at the frame's
+        // top (nothing of the end effector stands above it there), and a flare would stand up into
+        // the side of an ALGAE held between the squish wheels, shoving it off them sideways)
         // (side guides at its inner end only, flared where it comes in: they keep it from twisting as
         // the arm swings; the flare turns a CORAL coming in a little crooked straight)
         for s in [1.0f32, -1.0] {
@@ -513,6 +546,17 @@ pub fn build() -> Build {
             // (the H frame's rails, out along the arm: they're what keeps a CORAL from sliding out
             // sideways, as wide apart as the tray's walls)
             // (round tube: a CORAL coming in a little crooked has its corner turned in off it)
+            // (on the squish wheels' side, the frame's top as the CAD has it: flat from the wheels'
+            // outer side (-0.19; -0.196 in the CAD) in to the CORAL's way (-0.09 here: it's -0.05 in the CAD, but this
+            // CORAL is held 3 cm further in than the CAD's), the tube's rounding at its edges. An
+            // ALGAE between the wheels seats on it with its middle over it, so it's pushed straight
+            // back: the round tube it was (and a narrow seat of its own beside it) stood off its
+            // middle, and the ALGAE pressed into it was shoved off sideways, out over the wheels)
+            if s < 0.0 {
+                let (z0, z1) = (-0.19f32, -0.09f32);
+                parts.push((Parent::Link(3), ColliderBuilder::round_cuboid(0.245 - 0.006, 0.006, (z1 - z0) / 2.0 - 0.006, 0.006).translation(Vector::new(0.175, 0.01, (z0 + z1) / 2.0)).friction(SEAT_MU), None));
+                continue;
+            }
             parts.push((Parent::Link(3), ColliderBuilder::capsule_x(0.245, 0.012).translation(Vector::new(0.175, 0.01, s * 0.107)).friction(0.15), None));
         }
         // (the ALGAE squish wheels, 3 in, a pair at the end of each of its two arms (one by the pivot,
@@ -524,13 +568,13 @@ pub fn build() -> Build {
             // -0.117), an ALGAE squashed into the gap between them)
             for z in [-0.188f32, -0.117] {
                 let c = Vector::new(x, y, z);
-                parts.push((Parent::Link(3), cyl_z(0.0125, 0.038, c), Some(("algae", roll(Vector::Z * axis, c, 0.038, 1500.0).press(press).travel(0.03)))));
+                parts.push((Parent::Link(3), cyl_z(0.0125, 0.038, c), Some(("ee", roll(Vector::Z * axis, c, 0.038, 1500.0).press(press).travel(0.03)
+                    .motor(EE_MOTOR, ALGAE_RATIO, 1.0).limits(EE_STATOR, EE_SUPPLY)))));
             }
         }
-        // (what an ALGAE pulled in between them seats against (from the CAD): the H frame's rail on
-        // their side, and the plates each pair hangs on, by the pivot and at the head; all clear of
-        // a CORAL's way)
-        parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.15, 0.012, 0.04).translation(Vector::new(0.20, 0.010, -0.16)).friction(SEAT_MU), None));
+        // (what else an ALGAE pulled in between them seats against (from the CAD): beside the frame's
+        // top (above), the plates each pair hangs on, by the pivot and at the head; all clear of a
+        // CORAL's way)
         parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.025, 0.065, 0.018).translation(Vector::new(0.03, 0.07, -0.163)).friction(0.5), None));
         parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.025, 0.045, 0.018).translation(Vector::new(0.42, 0.045, -0.163)).friction(0.5), None));
     }
@@ -571,6 +615,6 @@ pub fn build() -> Build {
         joints,
         parts,
         zones,
-        brain: Box::new(Taiyaki { pose: Pose5940::Stow, level: 4, eject: 0.0, coral: false, indexed: false, gone: 0.0, deb: [0.0; 2], jam: 0.0, clear: 0.0, unseated: 0.0, algae: false, adeb: 0.0, ascore: 0.0 }),
+        brain: Box::new(Taiyaki { pose: Pose5940::Stow, level: 4, eject: 0.0, coral: false, indexed: false, gone: 0.0, deb: [0.0; 2], jam: 0.0, clear: 0.0, unseated: 0.0, algae: false, adeb: 0.0, ascore: 0.0, stall: 0.0 }),
     }
 }
