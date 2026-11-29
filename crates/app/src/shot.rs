@@ -5,8 +5,11 @@
 //!   - "station": the robot backs up to its CORAL STATION and intakes;
 //!   - "score<L>": holding a CORAL (taken from the carpet as in "intake"), it aligns to the REEF's
 //!     left BRANCH, raises to L<L> and scores.
-//! REEF_SHOT_EYE=<forward>,<up>,<right> looks at your robot from there (cam.rs). REEF_SWITCH=<robot>
-//! switches to that robot a second in (F1-F4 / Select do it when you're playing).
+//! REEF_SHOT_EVERY=<n>[,<from>] saves one every n frames on the way too (<file>-<frame>.png).
+//! REEF_SHOT_CAMERA=<driver|follow|chase|overhead|broadcast>, REEF_SHOT_FLIP=1 and REEF_DS=<1-3> pick
+//! the camera; REEF_SHOT_EYE=<forward>,<up>,<right> looks at your robot from there (cam.rs);
+//! REEF_SHOT_CUT=1 cuts the nearer end wall away, REEF_CUT_LOG=1 logs the cutaway (cutaway.rs).
+//! REEF_SWITCH=<robot> switches to that robot a second in (F1-F4 / Select do it when you're playing).
 
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{save_to_disk, Screenshot, ScreenshotCaptured};
@@ -55,6 +58,15 @@ fn shoot(mut commands: Commands, mut shot: ResMut<Shot>, mut switch: ResMut<crat
         if let Ok(k) = std::env::var("REEF_SWITCH") { switch.0 = sim::robots::ALL.iter().find(|r| r.0 == k).map(|r| r.0); }
     }
     let wait = std::env::var("REEF_SHOT_WAIT").ok().and_then(|v| v.parse().ok()).unwrap_or(120u32);
+    // (REEF_SHOT_EVERY=<n>[,<from>]: on the way, one every n frames too (from frame <from>),
+    // <file>-<frame>.png: a sequence)
+    let every: Vec<u32> = std::env::var("REEF_SHOT_EVERY").unwrap_or_default().split(',').filter_map(|v| v.trim().parse().ok()).collect();
+    if let Some(&n) = every.first().filter(|n| **n > 0) {
+        if shot.frames < wait && shot.frames % n == 0 && shot.frames >= every.get(1).copied().unwrap_or(0) {
+            let p = shot.path.with_file_name(format!("{}-{:04}.png", shot.path.file_stem().and_then(|s| s.to_str()).unwrap_or("shot"), shot.frames));
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(p));
+        }
+    }
     if shot.frames < wait { return }
     shot.taken = true;
     commands.spawn(Screenshot::primary_window()).observe(save_to_disk(shot.path.clone())).observe(|_: On<ScreenshotCaptured>, mut exit: MessageWriter<AppExit>| { exit.write(AppExit::Success); });

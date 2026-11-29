@@ -59,6 +59,7 @@ pub struct Cutaway {
     /// each group's fade (0 there, 1 gone) and what its materials were last told
     pub fade: [f32; 5],
     sent: [f32; 5],
+    frame: u32,
 }
 
 impl Cutaway {
@@ -85,17 +86,25 @@ impl Cutaway {
         let cross = |p: Vec2, q: Vec2| p.x * q.y - p.y * q.x;
         let mut best = f32::NEG_INFINITY;
         let c2 = Vec2::new(c.x, c.z);
-        let d = Vec2::new(r.x, r.z) - c2;
-        for y in [0.12f32, 0.3, 0.5] {
-            for sp in &self.spans[end] {
-                let e = sp.b - sp.a;
-                let den = cross(d, e);
-                if den.abs() < 1e-9 { continue }
-                let t = cross(sp.a - c2, e) / den;
-                let u = cross(sp.a - c2, d) / den;
-                if t <= 0.0 || t >= 1.0 || !(0.0..=1.0).contains(&u) { continue }
-                let yy = c.y + (y - c.y) * t;
-                best = best.max(sp.h - yy);
+        // (the robot's middle and, about, its corners: out before any of it's hidden)
+        let around = [Vec2::ZERO, Vec2::new(-0.4, -0.4), Vec2::new(-0.4, 0.4), Vec2::new(0.4, -0.4), Vec2::new(0.4, 0.4)];
+        for o in around {
+            let d = Vec2::new(r.x, r.z) + o - c2;
+            for y in [0.12f32, 0.3, 0.5] {
+                for sp in &self.spans[end] {
+                    let e = sp.b - sp.a;
+                    let den = cross(d, e);
+                    if den.abs() < 1e-9 { continue }
+                    let t = cross(sp.a - c2, e) / den;
+                    let u = cross(sp.a - c2, d) / den;
+                    // (just past either end of it counts as passing over it by as much: so coming
+                    // in from the side ramps as coming down from above does)
+                    let len = e.length();
+                    let past = if u < 0.0 { -u * len } else if u > 1.0 { (u - 1.0) * len } else { 0.0 };
+                    if t <= 0.0 || t >= 1.0 || past > FADE_START { continue }
+                    let yy = c.y + (y - c.y) * t;
+                    best = best.max(sp.h - yy - past);
+                }
             }
         }
         best
@@ -215,6 +224,11 @@ fn update(
     for (a, o, _, _) in &w.field.reefs {
         let i = if *a == Alliance::Blue { 3 } else { 4 };
         want[i] = ramp(|e| hits_cylinder(c, r_mid, *o, reef::CORE / k30 + e, reef::CORE_TOP + e) || hits_cylinder(c, r_mid, *o, reef::APOTHEM / k30 + e, reef::TROUGH_EDGE + e));
+    }
+    // (REEF_CUT_LOG=1: the camera, your robot and what each group wants, every 10 frames)
+    if std::env::var("REEF_CUT_LOG").is_ok() {
+        cut.frame += 1;
+        if cut.frame % 10 == 0 { info!("cutaway frame {} cam {:.2} robot {:.2} want {:.2?}", cut.frame, c, r, want); }
     }
     let dt = time.delta_secs();
     for (g, &wt) in want.iter().enumerate() {

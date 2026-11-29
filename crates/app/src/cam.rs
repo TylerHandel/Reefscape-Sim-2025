@@ -163,7 +163,6 @@ fn from_env(mut rig: ResMut<Rig>) {
     if let Some(m) = std::env::var("REEF_SHOT_CAMERA").ok().and_then(|k| Mode::from_key(&k)) { rig.mode = m; }
     if std::env::var("REEF_SHOT_FLIP").is_ok_and(|v| v == "1") { rig.flip = true; }
     if let Some(d) = std::env::var("REEF_DS").ok().and_then(|v| v.trim().parse::<usize>().ok()) { rig.ds = d.clamp(1, 3); }
-    rig.changed = 10.0;
 }
 
 fn name_toast(mut rig: ResMut<Rig>, time: Res<Time>, mut toast: Query<(&mut Text, &mut TextColor), With<Toast>>) {
