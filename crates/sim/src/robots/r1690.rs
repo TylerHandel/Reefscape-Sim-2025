@@ -144,8 +144,9 @@ const Z_ALGAE_DOWN: usize = 7;
 /// (an ALGAE square on the cup, as it must be for the cup to seal on one off the carpet)
 const Z_SEAL: usize = 8;
 /// where the REEF's ALGAE sit (their middles, low and high, settled down onto their BRANCHES)
-const ALGAE_LOW: f32 = 34.3 * crate::field::IN - 0.045;
-const ALGAE_HIGH: f32 = 50.0 * crate::field::IN - 0.045;
+/// (where staged ALGAE rest on the REEF: the soft ball between its pipes, sim::algae)
+const ALGAE_LOW: f32 = 0.93;
+const ALGAE_HIGH: f32 = 1.32;
 use crate::pieces::ALGAE_R;
 /// The PROCESSOR (a heuristic: the robot stands 0.4 m off it): the ALGAE held low out in front, the
 /// wand at PROC_Q and the elevator at PROC_H; then flung, the wand swinging up and on while the
