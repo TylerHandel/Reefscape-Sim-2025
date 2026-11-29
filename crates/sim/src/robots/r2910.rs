@@ -334,12 +334,8 @@ impl Brain for Spectre {
         io.spin("top", top);
         io.spin("left", left);
         io.spin("right", right);
-        // (the funnel's belts, off the front vertical wheels, at half their surface speed: one
-        // lying nearly across isn't flung aside before they've turned it)
-        io.spin("left_f", left * 0.5);
-        io.spin("right_f", right * 0.5);
-        // (the upper compliant roller, on the horizontal wheels' motor: its underside runs the
-        // other way, so an ALGAE between them is carried by both)
+        // (the upper compliant roller, on the horizontal wheels' motor by a belt: it runs the other
+        // way, so an ALGAE in the mouth against both is pulled in by both)
         io.spin("algae", -top);
     }
     fn holding(&self) -> (bool, bool) { (self.coral, self.algae) }
