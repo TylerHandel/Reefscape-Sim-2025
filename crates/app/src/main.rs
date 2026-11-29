@@ -2,6 +2,7 @@
 
 mod cam;
 mod controls;
+mod cutaway;
 mod hud;
 mod look;
 mod shell;
@@ -55,7 +56,7 @@ fn main() {
     .insert_resource(You(0))
     .init_resource::<Switch>()
     .insert_resource(ClearColor(Color::srgb(0.05, 0.05, 0.07)))
-    .add_plugins((view::ViewPlugin, cam::CamPlugin, controls::ControlsPlugin, hud::HudPlugin, shot::ShotPlugin))
+    .add_plugins((view::ViewPlugin, cam::CamPlugin, cutaway::CutawayPlugin, controls::ControlsPlugin, hud::HudPlugin, shot::ShotPlugin))
     .add_plugins(shell::ShellPlugin)
     .add_plugins(look::LookPlugin)
     .add_systems(Update, (switch, step.run_if(shell::running)).chain());
@@ -84,4 +85,12 @@ pub fn step(mut sim: ResMut<Sim>, time: Res<Time>, mut acc: Local<f32>) {
         n += 1;
     }
     if n == 8 { *acc = 0.0; }
+    // (REEF_TRACE: your robot's state once a second, for checking the controls without a person)
+    if std::env::var_os("REEF_TRACE").is_some() && n > 0 && (sim.0.time % 1.0) < n as f32 * sim::world::DT {
+        let w = &sim.0;
+        if let Some(r) = w.robots.first() {
+            let p = w.physics.bodies[r.body].translation();
+            eprintln!("trace t {:.1} phase {:?} enabled {} at ({:.2},{:.2}) cmd ({:.2},{:.2},{:.2})", w.time, w.phase, r.enabled, p.x, p.z, r.cmd.vx, r.cmd.vz, r.cmd.omega);
+        }
+    }
 }

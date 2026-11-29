@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 use super::{Face, Fonts};
-use crate::cam::{MainCam, Rig, MODES};
+use crate::cam::{Rig, MODES};
 
 #[derive(Resource, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -148,14 +148,11 @@ fn window(s: Res<Settings>, mut windows: Query<&mut Window, With<PrimaryWindow>>
 }
 
 /// the field of view, on the main camera
-fn camera(s: Res<Settings>, mut cams: Query<&mut Projection, With<MainCam>>, added: Query<(), Added<MainCam>>) {
-    if !s.is_changed() && added.is_empty() { return }
-    for mut p in &mut cams {
-        if let Projection::Perspective(pp) = &mut *p {
-            let fov = (s.fov as f32).to_radians();
-            if (pp.fov - fov).abs() > 1e-4 { pp.fov = fov; }
-        }
-    }
+/// (each camera has its own field of view, cam.rs: the setting is the Driver Station's, 55 by
+/// default, and the others widen or narrow with it)
+fn camera(s: Res<Settings>, mut rig: ResMut<Rig>) {
+    if !s.is_changed() { return }
+    rig.fov_scale = s.fov as f32 / 55.0;
 }
 
 fn start_camera(s: Res<Settings>, mut rig: ResMut<Rig>) {

@@ -82,6 +82,11 @@ fn spawn(mut commands: Commands, sim: Res<Sim>, mut meshes: ResMut<Assets<Mesh>>
         if !on_fixed && !is_cage { continue }
         let g = c.collision_groups().memberships;
         if let TypedShape::Cuboid(cb) = c.shape().as_typed_shape() { if cb.half_extents.x > 20.0 { continue } }
+        // (the REEF's middle is open: the sim's column there is only what the ALGAE rest on, not drawn)
+        if on_fixed && c.shape().as_convex_polyhedron().is_some() {
+            let bb = c.compute_aabb();
+            if ((bb.maxs.y - bb.mins.y) - sim::field::reef::CORE_TOP).abs() < 0.01 && ((bb.maxs.x - bb.mins.x) / 2.0 - sim::field::reef::CORE).abs() < 0.02 { continue }
+        }
         // (an ALLIANCE WALL: diamond plate to 36 in, clear polycarbonate over it, as the drivers see
         // the field through it; drawn whole it was a grey screen from the Driver Station)
         if let TypedShape::Cuboid(cb) = c.shape().as_typed_shape() {

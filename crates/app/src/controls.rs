@@ -28,10 +28,12 @@ pub struct Modes { pub algae: bool }
 fn dead(v: f32) -> f32 { if v.abs() < 0.08 { 0.0 } else { (v.abs() - 0.08) / 0.92 * v.signum() } }
 
 fn read(keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, mut sim: ResMut<Sim>, you: Res<You>, mut rig: ResMut<Rig>, mut modes: ResMut<Modes>, script: Option<Res<crate::shot::Script>>, mut switch: ResMut<crate::Switch>, time: Res<Time>, mut view_held: Local<f32>) {
-    let pad = pads.iter().next();
-    let held = |b: GamepadButton| pad.is_some_and(|g| g.pressed(b));
-    let hit = |b: GamepadButton| pad.is_some_and(|g| g.just_pressed(b));
-    let axis = |a: GamepadAxis| pad.and_then(|g| g.get(a)).unwrap_or(0.0);
+    // (every controller connected, not only the first: Windows often lists more than one device for
+    // one Xbox controller (a virtual pad from Steam or a driver), and the first may not be the one in
+    // your hands. A stick or trigger reads as the one pushed furthest)
+    let held = |b: GamepadButton| pads.iter().any(|g| g.pressed(b));
+    let hit = |b: GamepadButton| pads.iter().any(|g| g.just_pressed(b));
+    let axis = |a: GamepadAxis| pads.iter().filter_map(|g| g.get(a)).fold(0.0f32, |m, v| if v.abs() > m.abs() { v } else { m });
     let k = |c: KeyCode| keys.pressed(c);
     let kh = |c: KeyCode| keys.just_pressed(c);
     // (the stick: up is away from the camera)
@@ -63,12 +65,12 @@ fn read(keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, mut sim: ResMut<
     if hit(GamepadButton::DPadUp) || kh(KeyCode::KeyR) { modes.algae = false; }
     if hit(GamepadButton::DPadDown) || kh(KeyCode::KeyF) { modes.algae = true; }
     if hit(GamepadButton::DPadLeft) || kh(KeyCode::KeyV) { rig.cycle(); }
-    if hit(GamepadButton::RightThumb) || kh(KeyCode::KeyT) { rig.flip = !rig.flip; rig.snap = true; }
+    if hit(GamepadButton::RightThumb) || kh(KeyCode::KeyT) { rig.toggle_flip(); }
     let level = if hit(GamepadButton::North) || kh(KeyCode::Digit4) || kh(KeyCode::KeyU) { Some(4) }
         else if hit(GamepadButton::West) || kh(KeyCode::Digit3) || kh(KeyCode::KeyI) { Some(3) }
         else if hit(GamepadButton::East) || kh(KeyCode::Digit2) || kh(KeyCode::KeyO) { Some(2) }
         else if hit(GamepadButton::South) || kh(KeyCode::Digit1) || kh(KeyCode::KeyP) { Some(1) } else { None };
-    let trig = |b: GamepadButton| pad.and_then(|g| g.get(b)).unwrap_or(0.0) > 0.35;
+    let trig = |b: GamepadButton| pads.iter().filter_map(|g| g.get(b)).fold(0.0f32, f32::max) > 0.35;
     let mut c = Command {
         intake: trig(GamepadButton::LeftTrigger2) || k(KeyCode::ShiftLeft),
         score: trig(GamepadButton::RightTrigger2) || k(KeyCode::Space),

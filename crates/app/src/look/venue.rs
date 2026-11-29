@@ -36,9 +36,11 @@ struct StackLamp(Alliance);
 #[derive(Component)]
 struct Sign { alliance: Alliance, ds: usize, image: Handle<Image> }
 
-/// the Driver Stations' middles across the ALLIANCE WALL (world z), each 69 in wide
-pub const DS_Z: [f32; 3] = [-2.25, 0.0, 2.25];
-pub const DS_W: f32 = 1.75;
+/// the Driver Stations' middles across the ALLIANCE WALL (world z) and their width: 3 across the
+/// wall's straight part between the CORAL STATIONS (216.7 in: cam.rs DS_W), 72 in each, their
+/// shelves 69 in
+pub const DS_Z: [f32; 3] = [-crate::cam::DS_W, 0.0, crate::cam::DS_W];
+pub const DS_W: f32 = crate::cam::DS_W;
 /// the scoring table: its middle's z, its half length
 const TABLE_Z: f32 = HW + 2.2;
 const TABLE_HL: f32 = 1.9;
