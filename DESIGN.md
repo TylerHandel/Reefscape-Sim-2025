@@ -60,6 +60,9 @@ Robots built for it can take a CORAL while holding an ALGAE.
 
 Start isn't in the original spec: it was free, so it starts (and restarts) the match.
 
+AUTO is driven by hand for now, with the same controls as TELEOP (pieces scored in it count at AUTO's
+values, and LEAVE is judged at its end): until each robot has its team's autos, the 15 s are yours.
+
 ## HUD
 
 A scoreboard at the top: each alliance's score with how it's made up (CORAL on L1-L4, ALGAE in the
