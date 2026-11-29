@@ -16,19 +16,26 @@
 //!   - their ALGAE intake at the back, out over the bumper at L1 as their code puts it.
 //!
 //! ALGAE, as their code (Superstructure, MotionPlanner, Pivot/Elevator/AlgaeDeploy/EndEffector/
-//! AlgaeRollers constants) does it: the end effector's motor runs its ALGAE rollers (12 V in from the
-//! REEF and fed from the ground, 1 V holding, -9 V at the NET, -3 V at the PROCESSOR); its algae beam
-//! break (0.09 s debounce) says it has one. From the REEF: out at REEF_PREP (-60 deg) while the
-//! elevator goes to 21.91 in (L2) or 37.91 in (L3), in to REEF_INTAKE (-100 deg); taken, lifted 2 in,
-//! and once backed off, to ALGAE_HOLD (-120 deg, 19.41 in). From the ground: the ground intake
-//! deployed (23 deg) at the back, its rollers in (8 V), the end effector down (-90 deg) at 2 in to be
-//! fed it, then (once the end effector's at its hold) the ground intake stowed. The NET: round the
-//! back to -218 deg at 30 in, up to 62.17 in, spat forward over the robot's front. The PROCESSOR: the
-//! ground intake clear (40 deg), the end effector down (-90 deg, 2 in), the intake to 70 deg; spat out
-//! the back with the intake's rollers out (-5 V).
-//! The end effector's ALGAE side is their CAD's (see `claw`): a C-shaped mouth on its other side from
-//! a CORAL, a shaft of 3 in wheels at its lower lip and a bar at its upper one. The CAD's end effector
-//! is at their 60 deg (it puts the ALGAE's seat at the REEF's ALGAE at their heights).
+//! AlgaeRollers constants) does it: the end effector's motor (a Kraken X44, 6:1 to its 3 in ALGAE
+//! wheels) runs them at 12 V taking one in, from the REEF and fed from the ground, 1 V holding it,
+//! -9 V at the NET, -3 V at the PROCESSOR; it has one when its algae beam break (0.09 s debounce) sees
+//! it, or its rollers slow below their velocity dip (allAlgae). From the REEF: out at REEF_PREP
+//! (-60 deg) while the elevator goes to 21.91 in (L2) or 37.91 in (L3), then in (`REEF_REACH`), the
+//! robot's middle on the face's (as their auto-align puts it); taken, lifted 2 in, 1 V after 0.2 s,
+//! and once backed off, to ALGAE_HOLD (-120 deg, 19.41 in). The wheels meet it on their side of the
+//! mouth and roll it in across them. From the ground: the ground intake deployed (23 deg) at the back,
+//! its rollers in (8 V), the end effector down (-90 deg) at 2 in to be fed it, then (once the end
+//! effector's at its hold) the ground intake stowed. The NET: round the back to -218 deg at 30 in, up
+//! to 62.17 in, spat forward over the robot's front. The PROCESSOR: the ground intake clear (40 deg),
+//! the end effector down (-90 deg), the intake to 70 deg; backed up to the wall (their processor pose
+//! has the robot's middle 0.394 m off it: bumpers on it), spat out the back with the intake's rollers
+//! out (-5 V).
+//! The end effector's ALGAE side is their CAD's (see `claw`): a mouth on its other side from a
+//! CORAL, between two open C-shaped polycarbonate plates, a shaft of 3 in wheels at its lower lip and
+//! a bar at its upper one, at the plates' tips; the ALGAE sits with its middle level with the lips,
+//! the plates' arms wrapping its sides, and to the robot's right of its middle (`ALGAE_Z`). The
+//! CAD's end effector is at their 60 deg. The frame (26.5 in) and the elevator's travel (62.17 in)
+//! are their CAD's and code's.
 
 use rapier3d::prelude::*;
 use rapier3d::math::{Pose, Rotation, Vector};
@@ -47,7 +54,8 @@ const HALF: f32 = 13.25 * 0.0254;
 const INTAKE_PIVOT: [f32; 2] = [0.141, 0.236];
 /// the end effector's pivot with the elevator all the way down (robot frame); each stage's travel
 const PIVOT: [f32; 2] = [-0.173, 0.524];
-const STAGE: f32 = 0.72;
+/// (their elevator reaches 62.17 in: ElevatorConstants.kNetHeight, its forward soft limit)
+const STAGE: f32 = 62.17 * 0.0254 / 2.0;
 /// a held CORAL's middle in the end effector's frame (x out along its arm, y square to it; the
 /// CORAL lies along y, its mouth end +y): its inner end in the claw at the arm's end, the rest of it
 /// out past the claw (where their code's angles and heights put it: at their elevator heights, 140°
@@ -540,7 +548,10 @@ impl Brain for Citrus {
     // the PROCESSOR; into the NET forward, over its front)
     fn algae_back(&self, at: crate::robot::AlgaeAt) -> bool { at != crate::robot::AlgaeAt::Net }
     fn processor_gap(&self) -> f32 { if self.proc_in { 0.0 } else { 0.4 } }
-    fn algae_side(&self) -> f32 { if self.pose == Pose1678::AlgaeGround { std::env::var("GSIDE").ok().and_then(|x| x.parse().ok()).unwrap_or(ALGAE_Z) } else { 0.0 } }
+    // (off the carpet, lined up so the ball comes up into the mouth's middle, `ALGAE_Z` to its right;
+    // at the REEF, its middle on the face's, as their auto-align puts it (FieldLayout
+    // .getAlgaeReefIntakePose: no offset across), the ALGAE met by the wheels on their side of the mouth)
+    fn algae_side(&self) -> f32 { if self.pose == Pose1678::AlgaeGround { ALGAE_Z } else { 0.0 } }
     // (close, so one sliding off the chute drops in over the intake into the tray; at 7 cm, in the
     // middle of a run of gaps that work. GAP sets it, to measure others)
     fn station_gap(&self) -> f32 { std::env::var("GAP").ok().and_then(|x| x.parse().ok()).unwrap_or(0.07) }
@@ -791,7 +802,7 @@ pub fn build() -> Build {
         // (any of one still in the claw: its middle or an end)
         Zone { on: Parent::Link(3), center: Vector::new(HELD[0], HELD[1] - 0.15 + CLAW / 2.0, 0.0), half: Vector::new(0.05, CLAW / 2.0, 0.05), ends: true },
         // (an ALGAE in its seat; and a level up or down, at the REEF)
-        Zone { on: Parent::Link(3), center: claw(ALGAE_SEAT[0], BEAM_N, ALGAE_Z), half: Vector::new(0.1, 0.1, 0.1), ends: false },
+        Zone { on: Parent::Link(3), center: claw(ALGAE_SEAT[0], BEAM_N, ALGAE_Z), half: Vector::new(0.15, 0.1, 0.12), ends: false },
         // (a level up or down: along the claw (up and down, at the REEF), out of its mouth where a REEF
         // ALGAE is, wherever across it)
         Zone { on: Parent::Link(3), center: claw(ALGAE_SEAT[0] - 0.40, -0.38, ALGAE_Z), half: Vector::new(0.25, 0.25, 0.3), ends: false },
