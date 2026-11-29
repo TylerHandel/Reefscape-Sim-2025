@@ -154,7 +154,12 @@ impl Brain for Taiyaki {
             self.gone += io.dt;
             if self.gone > 0.3 && (io.reef_gap > 0.6 || self.gone > 4.0) { self.pose = Pose5940::Stow; }
         } else { self.gone = 0.0; }
-        let [i, mut h, p] = self.joints_for(self.pose);
+        let [i, mut h, mut p] = self.joints_for(self.pose);
+        // (a CORAL in the end effector down at the tray stays down there, in the tray's walls,
+        // while the robot's spinning: lifted out and flung, it would fly out)
+        let hand = lift(HANDOFF, TRAY + CORAL_OR + 0.003);
+        let down = io.q("stage") + io.q("carriage") < hand + 0.05 && (io.q("pivot") - HANDOFF).abs() < 0.3;
+        if self.coral && c.omega.abs() > 1.5 && down { h = hand; p = HANDOFF; }
         if self.eject > 0.0 && matches!(self.pose, Pose5940::Level(2 | 3)) { h = (h - PLACE).max(0.0); }
         // (going up, the end effector turns once the elevator has lifted it clear of the robot;
         // coming down, the elevator waits on the end effector)
