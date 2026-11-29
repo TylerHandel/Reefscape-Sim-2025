@@ -136,10 +136,13 @@ impl Brain for Citrus {
             self.pose = Pose1678::Intake;
             intake_w = -4.0;
             index_w = -3.0;
+            // (the end effector too: one jammed nose down in its mouth is pushed back out to fall flat)
+            ee_w = 1.5;
         } else if !self.coral && (c.intake && !c.algae_mode || self.indexed) {
             // (taking one in: the intake down while asked, the indexer and end effector running until
-            // it's in the end effector)
-            if c.intake && !c.algae_mode { self.pose = Pose1678::Intake; intake_w = 4.0; }
+            // it's in the end effector. At a CORAL STATION the intake's rollers stand still: their tops
+            // run out, and would fling one dropped on them back off the robot)
+            if c.intake && !c.algae_mode { self.pose = Pose1678::Intake; intake_w = if io.near_station { 0.0 } else { 4.0 }; }
             index_w = 3.0;
             ee_w = -1.2;
         } else if self.coral {
@@ -190,7 +193,9 @@ impl Brain for Citrus {
     fn level(&self) -> u8 { self.level }
     fn wants_coral(&self) -> bool { !self.coral && !self.indexed }
     fn scores_back(&self) -> bool { true }
-    fn station_gap(&self) -> f32 { 0.03 }
+    // (close, so one sliding off the chute drops in over the intake into the tray, its lower end
+    // just ahead of the feed wheels)
+    fn station_gap(&self) -> f32 { 0.075 }
     fn standoff(&self) -> f32 {
         // (its pivot is where it is: the robot stands off the face as far as puts the CORAL there)
         let (q, x, _) = level_aim(self.level);
@@ -376,7 +381,9 @@ pub fn build() -> Build {
         // (held: only once it's in against the stop, square between the guides. One a little short of
         // it, crooked, would be lifted and swung half held, and twist out)
         Zone { on: Parent::Link(3), center: Vector::new(HELD[0], HELD[1], 0.0), half: Vector::new(0.04, 0.035, 0.04), ends: false },
-        Zone { on: Parent::Chassis, center: Vector::new(0.12, cy, 0.0), half: Vector::new(0.3, 0.06, 0.2), ends: false },
+        // (up over the feed wheels: one from the station leaning on them, its end down in the tray,
+        // counts as in the indexer, so it's cleared as jammed and nothing's dropped on it)
+        Zone { on: Parent::Chassis, center: Vector::new(0.12, cy + 0.04, 0.0), half: Vector::new(0.3, 0.1, 0.2), ends: false },
         // (a CORAL's end out at the tray's left side, ahead of the feed wheels: one lying across)
         Zone { on: Parent::Chassis, center: Vector::new(0.24, cy, -0.135), half: Vector::new(0.2, 0.06, 0.065), ends: true },
     ];
