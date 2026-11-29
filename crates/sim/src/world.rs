@@ -211,9 +211,10 @@ impl World {
         let side = Vector::new(-out.z, 0.0, out.x);
         let back = r.half_l + crate::robot::BUMPER_T + r.brain.standoff();
         let spots = [face.mid + out * back + side * field::reef::SIDE, face.mid + out * back - side * field::reef::SIDE];
-        // (which is on the camera's left; without a CORAL, the face's middle, where its ALGAE is)
+        // (which is on the camera's left; without a CORAL, the face's middle, where its ALGAE is; for
+        // L1 the middle too: the trough runs the face's width, and at a BRANCH, L2 is right over it)
         let (a, bb) = (spots[0].dot(cam_right), spots[1].dot(cam_right));
-        let want = if !r.brain.holding().0 { face.mid + out * back } else if (a < bb) == left { spots[0] } else { spots[1] };
+        let want = if !r.brain.holding().0 || r.brain.level() == 1 { face.mid + out * back } else if (a < bb) == left { spots[0] } else { spots[1] };
         // (as the teams' auto-align does: the last half meter in only once the mechanism has got
         // where it's going, so nothing swings into the REEF)
         // (a joint held where it is by something it's pressing on isn't moving: only one on its way)
