@@ -4,6 +4,7 @@ mod cam;
 mod controls;
 mod hud;
 mod look;
+mod shell;
 mod shot;
 mod view;
 
@@ -24,10 +25,11 @@ pub struct You(pub usize);
 pub struct Switch(pub Option<&'static str>);
 
 /// The match started over with the robot asked for, and everything drawn again
-fn switch(mut commands: Commands, mut want: ResMut<Switch>, mut sim: ResMut<Sim>, drawn: Query<Entity, (Or<(With<Mesh3d>, With<DirectionalLight>, With<view::PartView>)>, Without<ChildOf>)>) {
+fn switch(mut commands: Commands, mut want: ResMut<Switch>, mut setup: ResMut<shell::MatchSetup>, mut sim: ResMut<Sim>, drawn: Query<Entity, (Or<(With<Mesh3d>, With<DirectionalLight>, With<view::PartView>)>, Without<ChildOf>)>) {
     let Some(key) = want.0.take() else { return };
-    let mut w = World::new(vec![sim::robots::build(key)], vec![]);
-    w.start();
+    // (on the alliance the menu set; behind the menu it waits in PRE-MATCH)
+    let mut w = shell::new_world(key, setup.alliance);
+    if !std::mem::take(&mut setup.wait) { w.start(); }
     sim.0 = w;
     for e in &drawn { commands.entity(e).try_despawn(); }
     commands.insert_resource(view::Respawn);
@@ -38,13 +40,15 @@ fn main() {
     // theirs)
     #[cfg(feature = "velopack")]
     velopack::VelopackApp::build().run();
-    let robot = std::env::var("REEF_ROBOT").unwrap_or_else(|_| "2910".into());
-    let mut w = World::new(vec![sim::robots::build(&robot)], vec![]);
+    // (the robot and alliance you last chose in the menu: shell/settings.rs)
+    let saved = shell::settings::Settings::load();
+    let robot = std::env::var("REEF_ROBOT").unwrap_or_else(|_| if shell::bypassed() { "2910".into() } else { saved.robot.clone() });
+    let mut w = shell::new_world(&robot, if shell::bypassed() { sim::field::Alliance::Blue } else { saved.alliance() });
     // (it waits for START / Enter; a scripted run, or REEF_START=1, starts at once)
     if std::env::var("REEF_SCRIPT").is_ok() || std::env::var("REEF_START").is_ok() { w.start(); }
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(Window { title: "REEFSCAPE sim".into(), resolution: (1600u32, 900u32).into(), ..default() }),
+        primary_window: Some(Window { title: format!("REEFSCAPE sim {}", shell::VERSION), resolution: (1600u32, 900u32).into(), ..default() }),
         ..default()
     }).set(AssetPlugin { file_path: assets_dir(), ..default() }))
     .insert_resource(Sim(w))
@@ -52,8 +56,9 @@ fn main() {
     .init_resource::<Switch>()
     .insert_resource(ClearColor(Color::srgb(0.05, 0.05, 0.07)))
     .add_plugins((view::ViewPlugin, cam::CamPlugin, controls::ControlsPlugin, hud::HudPlugin, shot::ShotPlugin))
+    .add_plugins(shell::ShellPlugin)
     .add_plugins(look::LookPlugin)
-    .add_systems(Update, (switch, step).chain());
+    .add_systems(Update, (switch, step.run_if(shell::running)).chain());
     app.run();
 }
 

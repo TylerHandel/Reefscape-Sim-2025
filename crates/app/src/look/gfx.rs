@@ -7,8 +7,12 @@
 //!   - High: 4x MSAA, bigger shadows (three cascades, 4K), bloom (what glows, glows: the trusses'
 //!     lenses, the stack lights, the Robot Signal Lights), the CAD's edges rounded (bevel.rs);
 //!   - Ultra: temporal anti-aliasing, shadows out further, and contact shadows where parts touch.
-//! The preset is the `Gfx` resource: REEF_GRAPHICS=low|medium|high|ultra picks it at the start
-//! (High if unset); a settings menu can change the resource and everything follows.
+//! The preset is the `Gfx` resource, following the menu's Graphics setting (shell/settings.rs:
+//! Low, Medium, High); REEF_GRAPHICS=low|medium|high|ultra overrides it (Ultra only there). The
+//! shell's own preset system sets the lights' shadows, the shadow map and MSAA too; this runs after
+//! it (PostUpdate), so where they differ (Medium: FXAA here, not 2x MSAA) this wins.
+//! (What's built once at the start, the carpet's texture size, the CAD's and the field's materials,
+//! goes by the preset then; the rest follows a change at once.)
 
 use bevy::prelude::*;
 
@@ -18,8 +22,12 @@ use crate::cam::MainCam;
 pub enum Gfx { Low, Medium, High, Ultra }
 
 impl Gfx {
+    pub fn of(name: &str) -> Gfx {
+        match name { "low" => Gfx::Low, "medium" => Gfx::Medium, "ultra" => Gfx::Ultra, _ => Gfx::High }
+    }
+    /// REEF_GRAPHICS, or the saved setting
     pub fn from_env() -> Gfx {
-        match std::env::var("REEF_GRAPHICS").as_deref() { Ok("low") => Gfx::Low, Ok("medium") => Gfx::Medium, Ok("ultra") => Gfx::Ultra, _ => Gfx::High }
+        match std::env::var("REEF_GRAPHICS") { Ok(v) => Gfx::of(&v), Err(_) => Gfx::of(&crate::shell::settings::Settings::load().graphics) }
     }
     #[allow(dead_code)]
     pub fn name(self) -> &'static str { match self { Gfx::Low => "low", Gfx::Medium => "medium", Gfx::High => "high", Gfx::Ultra => "ultra" } }
@@ -34,8 +42,16 @@ pub struct GfxPlugin;
 impl Plugin for GfxPlugin {
     fn build(&self, app: &mut App) {
         if !app.world().contains_resource::<Gfx>() { app.insert_resource(Gfx::from_env()); }
-        app.add_systems(Update, (camera, key_light));
+        app.add_systems(Update, follow).add_systems(PostUpdate, (camera, key_light));
     }
+}
+
+/// The menu's Graphics setting, as it changes (unless REEF_GRAPHICS says)
+fn follow(s: Option<Res<crate::shell::settings::Settings>>, mut gfx: ResMut<Gfx>) {
+    let Some(s) = s else { return };
+    if !s.is_changed() || std::env::var_os("REEF_GRAPHICS").is_some() { return }
+    let want = Gfx::of(&s.graphics);
+    if *gfx != want { *gfx = want; }
 }
 
 /// How bright the key light is with the arena's fill (lux), and without it (Low)

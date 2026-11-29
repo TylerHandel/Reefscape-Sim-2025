@@ -54,11 +54,48 @@ Driving as in MoSimulator / FRSim (left stick translate field-relative, right st
 | Left stick press | Climb |
 | Right stick press | Swap the camera's orientation |
 | Select (Back) / F1-F4 | Switch robot (next / 2910, 5940, 1678, 1690); the match starts over |
-| Start / Enter | Start the match (the app opens before it, robots disabled); once it's on or over, start it over with the same robot |
+| Start / Enter | Start the match (robots disabled until then); once it's over, start it over with the same robot. While it's on, Enter starts it over and Start (the Menu button) pauses |
 
 Robots built for it can take a CORAL while holding an ALGAE.
 
-Start isn't in the original spec: it was free, so it starts (and restarts) the match.
+Start isn't in the original spec: it was free, so it starts (and restarts) the match. With the pause menu, Start
+pauses a match that's on (the pause menu's Restart match starts it over); before the match and after
+it, it still starts it.
+
+Menu and pause bindings (on top of the table, only where they're free):
+
+| Input | Action |
+| --- | --- |
+| Esc (keyboard) / Start (Menu button, while the match is on) | Pause: Resume, Restart match, Controls, Main menu |
+| In a menu: D-pad / left stick, arrows / WASD | Move; left / right change a setting or the robot |
+| In a menu: A / Enter / Space | Choose |
+| In a menu: B / Esc / Backspace | Back (in the pause menu: resume; Start resumes too) |
+| Mouse | Hover focuses, click acts |
+
+## The game around the match
+
+From rebuilt-sim-native's shell (crates/app/src/shell):
+
+- **Loading screen** at launch while every robot's CAD models (all of them, so a robot switched to
+  later is drawn at once), the scene's models and the fonts load, with the update check's status and
+  the credits. Any key skips the rest of it once everything's in.
+- **Main menu**: PLAY MATCH (choose your robot, 2910 / 5940 / 1678 / 1690, your ALLIANCE and the
+  starting camera, then START MATCH: AUTO starts at once), CONTROLS, SETTINGS, QUIT, and RESTART TO
+  UPDATE once an update's downloaded. Behind it the field, your robot waiting in PRE-MATCH.
+- **Pause menu** (the physics stops): Resume, Restart match, Controls, Main menu.
+- **Settings**, saved as they change to settings.json (`%APPDATA%\ReefscapeSim` on Windows,
+  `~/.config/reefscape-sim` elsewhere), with the robot and ALLIANCE last chosen: the graphics preset
+  (High: 4096 shadow map, 4x MSAA; Medium: 2048, 2x; Low: no shadows or anti-aliasing), fullscreen,
+  vsync, an FPS readout, the starting camera and its field of view. (There's no audio yet, so no
+  volume.)
+- **Updates**: an installed release checks this repository's latest GitHub release at launch, in the
+  background, downloads a newer one and installs it on the next start (README.md, "CI and
+  releases"). Nothing happens in a development build or offline.
+
+For headless checks (crates/app/src/shot.rs) the shell stays out of the way when REEF_SHOT,
+REEF_SCRIPT or REEF_START is set: straight to the match, as before it. REEF_SHELL=loading / home /
+match / settings / controls / pause shows one of its screens for a screenshot (REEF_SETTINGS=<file>
+keeps the screenshot's settings out of yours).
 
 AUTO is driven by hand for now, with the same controls as TELEOP (pieces scored in it count at AUTO's
 values, and LEAVE is judged at its end): until each robot has its team's autos, the 15 s are yours.
