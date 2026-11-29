@@ -113,6 +113,8 @@ fn their(inches: f32, deg: f32) -> (f32, f32) {
 const EE_MOTOR: MotorKind = MotorKind::KRAKEN_X60;
 const EE_STATOR: f32 = 60.0;
 const EE_SUPPLY: f32 = 70.0;
+/// their stator limit for the NET throw (Superstructure.java, NET_ALGAE_CURRENT_LIMIT)
+const NET_STATOR: f32 = 100.0;
 const ALGAE_RATIO: f32 = 6.66;
 const CORAL_RATIO: f32 = 3.14;
 const CORAL_WHEEL: f32 = 0.025;
@@ -268,6 +270,10 @@ impl Brain for Taiyaki {
                     // its pre-place), then thrown, the elevator shooting up, spat out at 7.5 V once
                     // it's past 13 in)
                     self.ascore += io.dt;
+                    // (their SCORE_NET raises the end effector's stator limit to 100 A for the
+                    // throw (Superstructure.java, NET_ALGAE_CURRENT_LIMIT via setAlgaeCurrentLimit),
+                    // and never sets it back)
+                    if self.pose == Pose5940::Net { io.limits("ee", NET_STATOR, EE_SUPPLY); }
                     if self.pose == Pose5940::Processor { ALGAE_PROCESSOR }
                     else if self.ascore > NET_WHIP && io.q("stage") + io.q("carriage") >= their(13.0, 0.0).1 { ALGAE_NET } else { ALGAE_IDLE }
                 }

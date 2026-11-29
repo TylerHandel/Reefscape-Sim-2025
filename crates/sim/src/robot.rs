@@ -141,7 +141,7 @@ pub struct Io<'a> {
     /// the volts each motor-driven roller group is set to, by the code
     pub volts: &'a mut Vec<(&'static str, f32)>,
     /// its roller groups' motors, as of the last step (`Roller::motor`)
-    pub motors: &'a [Motor],
+    pub motors: &'a mut [Motor],
 }
 impl Io<'_> {
     /// a motor-driven roller group's volts (-12 to 12: as a motor controller's voltage request)
@@ -151,6 +151,11 @@ impl Io<'_> {
     /// what a motor-driven roller group's motor reports (its speed, how far it's slowed, its
     /// currents), as of the last step: None for a group without a motor
     pub fn load(&self, group: &str) -> Option<Load> { self.motors.iter().find(|m| m.group == group).map(|m| m.load()) }
+    /// set a motor-driven roller group's controller current limits (A: stator, and supply), as
+    /// code that reconfigures its motor mid-match does; they stay until set again
+    pub fn limits(&mut self, group: &str, stator: f32, supply: f32) {
+        if let Some(m) = self.motors.iter_mut().find(|m| m.group == group) { m.drive.stator = stator; m.drive.supply = supply; }
+    }
     pub fn joint(&mut self, name: &str) -> &mut Joint { self.joints.iter_mut().find(|j| j.name == name).unwrap_or_else(|| panic!("no joint {name}")) }
     pub fn q(&self, name: &str) -> f32 { self.joints.iter().find(|j| j.name == name).map(|j| j.q).unwrap_or(0.0) }
     pub fn go(&mut self, name: &str, target: f32) { self.joint(name).target = target; }
@@ -510,7 +515,7 @@ impl Robot {
     pub fn pre_step(&mut self, physics: &mut PhysicsWorld, rollers: &Rollers, dt: f32) {
         // the code
         {
-            let mut io = Io { cmd: self.cmd, dt, joints: &mut self.joints, speeds: &mut self.speeds, seen: &self.seen, enabled: self.enabled, near_station: self.near_station, reef_gap: self.reef_gap, volts: &mut self.volts, motors: &self.motors };
+            let mut io = Io { cmd: self.cmd, dt, joints: &mut self.joints, speeds: &mut self.speeds, seen: &self.seen, enabled: self.enabled, near_station: self.near_station, reef_gap: self.reef_gap, volts: &mut self.volts, motors: &mut self.motors };
             self.brain.update(&mut io);
         }
         // the motors: each at the volts its group's set to (or that give the speed asked of it
