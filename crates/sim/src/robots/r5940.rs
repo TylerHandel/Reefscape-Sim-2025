@@ -43,7 +43,7 @@ const HANDOFF: f32 = 1.5 * std::f32::consts::PI;
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Pose5940 { Stow, Intake, Level(u8) }
 
-pub struct Taiyaki { pose: Pose5940, level: u8, eject: f32, coral: bool, indexed: bool, gone: f32, deb: [f32; 2], jam: f32, clear: f32 }
+pub struct Taiyaki { pose: Pose5940, level: u8, eject: f32, coral: bool, indexed: bool, gone: f32, deb: [f32; 2], jam: f32, clear: f32, unseated: f32 }
 
 fn debounce(now: bool, was: bool, t: &mut f32, dt: f32) -> bool {
     if now == was { *t = 0.0; return was }
@@ -94,6 +94,8 @@ const EJECT_T: f32 = 0.35;
 const SWING: f32 = 0.45;
 /// How long a CORAL can sit in the indexer before it counts as jammed
 const JAM_T: f32 = 2.0;
+/// How long it waits for a CORAL to go in all the way before lifting it anyway
+const SEAT_T: f32 = 1.5;
 /// The end effector's side guides: how far each stands off a CORAL held centered
 const GUIDE: f32 = 0.014;
 
@@ -114,6 +116,7 @@ impl Taiyaki {
 const Z_HELD: usize = 0;
 const Z_INDEX: usize = 1;
 const Z_ACROSS: usize = 2;
+const Z_SEATED: usize = 3;
 
 impl Brain for Taiyaki {
     fn update(&mut self, io: &mut Io) {
@@ -129,6 +132,9 @@ impl Brain for Taiyaki {
             self.eject -= io.dt;
             // (lowering it onto the tip first, still held)
             ee_w = if self.eject > EJECT_T && places { -1.0 } else { 3.0 };
+            // (let go: once it's out of the end effector it's gone, not still held for the sensor's
+            // debounce, its wheel pulling it back in off the BRANCH or out of the trough)
+            if self.eject <= 0.0 && !io.has(Z_HELD, Kind::Coral) { self.coral = false; self.deb[0] = 0.0; }
         } else if self.clear > 0.0 {
             // (jammed: as their code does, everything runs backward a moment, spitting it back out
             // the intake to be taken again)
@@ -136,6 +142,8 @@ impl Brain for Taiyaki {
             self.pose = Pose5940::Intake;
             intake_w = -4.0;
             index_w = -3.0;
+            // (the end effector too: one jammed nose down in its mouth is pushed back out to fall flat)
+            ee_w = 1.5;
         } else if !self.coral && (c.intake && !c.algae_mode || self.indexed) {
             // (taking one in: the intake down while asked, the indexer and end effector running until
             // it's in the end effector)
@@ -143,7 +151,8 @@ impl Brain for Taiyaki {
             index_w = 3.0;
             ee_w = -1.2;
         } else if self.coral {
-            ee_w = -1.0;
+            // (one not yet in all the way is pulled on in)
+            ee_w = if io.has(Z_SEATED, Kind::Coral) { -1.0 } else { -1.2 };
         }
         // (a CORAL in the indexer that hasn't reached the end effector in a second and a half is
         // jammed)
@@ -160,6 +169,10 @@ impl Brain for Taiyaki {
         let hand = lift(HANDOFF, TRAY + CORAL_OR + 0.003);
         let down = io.q("stage") + io.q("carriage") < hand + 0.05 && (io.q("pivot") - HANDOFF).abs() < 0.3;
         if self.coral && c.omega.abs() > 1.5 && down { h = hand; p = HANDOFF; }
+        // (nor is it lifted till it's in all the way: lifted half in, crooked, it twists out. A second
+        // and a half on, it goes as it is)
+        if self.coral && down && !io.has(Z_SEATED, Kind::Coral) { self.unseated += io.dt; } else { self.unseated = 0.0; }
+        if self.unseated > 0.0 && self.unseated < SEAT_T { h = hand; p = HANDOFF; }
         if self.eject > 0.0 && matches!(self.pose, Pose5940::Level(2 | 3)) { h = (h - PLACE).max(0.0); }
         // (going up, the end effector turns once the elevator has lifted it clear of the robot;
         // coming down, the elevator waits on the end effector)
@@ -364,9 +377,12 @@ pub fn build() -> Build {
     }
     let zones = vec![
         Zone { on: Parent::Link(3), center: Vector::new(HELD[0], HELD[1] + 0.03, 0.0), half: Vector::new(0.04, 0.08, 0.04), ends: false },
-        Zone { on: Parent::Chassis, center: Vector::new(0.12, cy, 0.0), half: Vector::new(0.3, 0.06, 0.2), ends: false },
+        // (high enough to see one wedged nose down in the end effector's mouth)
+        Zone { on: Parent::Chassis, center: Vector::new(0.12, cy + 0.04, 0.0), half: Vector::new(0.3, 0.1, 0.2), ends: false },
         // (a CORAL's end out at the tray's left side: one lying across)
         Zone { on: Parent::Chassis, center: Vector::new(0.2, cy, -0.135), half: Vector::new(0.18, 0.06, 0.065), ends: true },
+        // (in all the way, against the stop: its middle within 3 cm of where it's held)
+        Zone { on: Parent::Link(3), center: Vector::new(HELD[0], HELD[1], 0.0), half: Vector::new(0.04, 0.03, 0.04), ends: false },
     ];
     Build {
         team: "5940",
@@ -379,6 +395,6 @@ pub fn build() -> Build {
         joints,
         parts,
         zones,
-        brain: Box::new(Taiyaki { pose: Pose5940::Stow, level: 4, eject: 0.0, coral: false, indexed: false, gone: 0.0, deb: [0.0; 2], jam: 0.0, clear: 0.0 }),
+        brain: Box::new(Taiyaki { pose: Pose5940::Stow, level: 4, eject: 0.0, coral: false, indexed: false, gone: 0.0, deb: [0.0; 2], jam: 0.0, clear: 0.0, unseated: 0.0 }),
     }
 }

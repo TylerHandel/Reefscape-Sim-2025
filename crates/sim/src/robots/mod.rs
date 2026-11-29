@@ -8,7 +8,7 @@ pub mod r5940;
 use crate::robot::Build;
 
 /// The robots there are: key, team, name
-pub const ALL: [(&str, &str, &str); 4] = [("2910", "Jack in the Bot", "Spectre"), ("5940", "BREAD", "Taiyaki"), ("1678", "Citrus Circuits", "2025"), ("1690", "Orbit", "2025")];
+pub const ALL: [(&str, &str, &str); 4] = [("2910", "Jack in the Bot", "Spectre"), ("5940", "BREAD", "Taiyaki"), ("1678", "Citrus Circuits", "SubLime"), ("1690", "Orbit", "2025")];
 
 pub fn build(key: &str) -> Build {
     match key {

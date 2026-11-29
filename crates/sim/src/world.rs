@@ -53,6 +53,10 @@ impl World {
         physics.gravity = Vector::new(0.0, -9.81, 0.0);
         physics.integration_parameters.dt = DT;
         physics.integration_parameters.num_solver_iterations = std::env::var("ITER").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+        // (how near two things must come for contacts between them to be made ahead of their
+        // touching: Rapier's 2 cm default lets a square edge a piece is passing push on it from a
+        // centimetre off, along the edge's normal: a wall where there's a gap)
+        physics.integration_parameters.normalized_prediction_distance = std::env::var("PRED").ok().and_then(|v| v.parse().ok()).unwrap_or(0.02);
         let field = Field::build(&mut physics, [true; 6]);
         let rollers = Rollers::default();
         let mut w = World { physics, rollers, field, pieces: Vec::new(), scored: Vec::new(), robots: Vec::new(), hp: vec![HumanPlayer { supply: 29, wait: 0.0 }; 4], phase: Phase::Pre, clock: 0.0, time: 0.0, score: Score::default(), starts: Vec::new() };

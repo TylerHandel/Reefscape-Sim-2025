@@ -1,4 +1,4 @@
-//! 1678 Citrus Circuits (2025), from their public CAD release (Onshape): the intake, indexer,
+//! 1678 Citrus Circuits, SubLime (2025), from their public CAD release (Onshape): the intake, indexer,
 //! elevator and end effector's pivot where that CAD puts them.
 //!   - a full-width ground intake on a chain-driven pivot: a row of 5 in compliant stars in front over
 //!     a 2 in roller, 5 in stars and 2.25 in compliant wheels over the ramp up onto the indexer;
@@ -390,7 +390,7 @@ pub fn build() -> Build {
     ];
     Build {
         team: "1678",
-        name: "Citrus Circuits 2025",
+        name: "SubLime",
         frame: [2.0 * HALF, 2.0 * HALF],
         mass: 58.0,
         drive: DriveCfg { ratio: 5.9, wheel: 4.0 * 0.0254, stator: 80.0, supply: 60.0, mu: 1.3, ..DriveCfg::default() },
