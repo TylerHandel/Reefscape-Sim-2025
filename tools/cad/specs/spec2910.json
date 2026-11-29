@@ -3,8 +3,11 @@
   {"name": "pivot", "match": ["Stage 0"], "origin": [-0.261, 0.324, 0.0], "rot": 0.054},
   {"name": "arm1", "match": ["Stage 1"], "origin": [-0.261, 0.324, 0.0], "rot": 0.054},
   {"name": "extend", "match": ["Stage 2"], "origin": [-0.261, 0.324, 0.0], "rot": 0.054},
-  {"name": "wrist", "match": ["53 - 2025 Intake"], "origin": [0.368, 0.197, 0.0], "rot": 0.0},
+  {"name": "wrist", "match": ["53 - 2025 Intake"], "origin": [0.368, 0.197, 0.0], "rot": 2.18166},
   {"name": "chassis", "match": ["21 - 2025 Drivebase", "31 - 2025 Pivot", "41 - 2025 Climber"], "origin": [0, 0, 0]}
  ],
- "skip": ["screw", "\\bnut\\b", "nylock", "washer", "rivet", "\\bbolt\\b", "Bumper", "^Conne", "Ferrule", "Zip Tie", "Origin Cube"],
+ "skip": ["screw", "\\bnut\\b", "nylock", "washer", "\\brivet", "\\bbolt\\b", "Bumper", "^Conne", "Ferrule", "Zip Tie", "Origin Cube"],
+ "spin": ["53 - 2025 Intake & Wrist V3 <1> / WCP-1287-001"],
+ "spin_as": [["Wrist V3 <1> / 16T #25 Hub Sprocket", "top", 1]],
+ "steer": ["SDS MK4i Body Assembly <1> / (Wheel Mount|MK4 Wheel Spacer|MK3 Base Pulley|Bevel Gear|MK4 Intermediate Shaft|Gear, 17T)"],
  "min_part": 0.012}

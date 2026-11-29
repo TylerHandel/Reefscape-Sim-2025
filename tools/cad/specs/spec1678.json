@@ -4,7 +4,14 @@
   {"name": "stage", "match": ["1678-25-P-0702"], "origin": [-0.173, 0.0, 0.0]},
   {"name": "carriage", "match": ["1678-25-P-0752", "1678-25-P-0756"], "origin": [-0.173, 0.0, 0.0]},
   {"name": "pivot", "match": ["End Effector"], "origin": [-0.173, 0.524, 0.0], "rot": 1.047},
+  {"name": "algae", "match": ["Algae Intake"], "region": [-0.345, -0.28, 0.15, 0.7, -0.4, 0.4], "origin": [-0.303, 0.178, 0.0], "rot": -1.5708},
   {"name": "chassis", "origin": [0, 0, 0]}
  ],
- "skip": ["screw", "\\bnut\\b", "nylock", "washer", "rivet", "\\bbolt\\b", "Bumper", "^Conne", "Ferrule", "Zip Tie", "/ id108$", "Reference Cube"],
+ "skip": ["screw", "\\bnut\\b", "nylock", "washer", "\\brivet", "\\bbolt\\b", "Bumper", "^Conne", "Ferrule", "Zip Tie", "/ id108$", "Reference Cube"],
+ "drop": [["Poof Climber <1> / id3583", "a camera's field of view modeled as a solid (the vision box: a wedge out past the robot's back)"],
+          ["Poof Climber <1> / Part 1( /|$)", "a 2 in reference cube at the robot's origin", [-0.03, 0.03, -0.03, 0.03, -0.03, 0.03]]],
+ "spin": ["Orbit Intake <1> / Part 49 /", "Algae Intake <1> / 1678-25-P-023[45] /"],
+ "steer": ["Wheel Module SwerveX2"],
+ "spin_as": [["Orbit Intake <1> / Part 49 /", "intake", 1], ["Orbit Intake <1> / (Compliant Star|am-3950)", "intake", -1],
+             ["Orbit Indexer <1> / am-3946", "feed", "z"], ["End Effector .* / 3\" OD 1/2\" Hex ID Stealth Wheel", "ee", 1]],
  "min_part": 0.012}

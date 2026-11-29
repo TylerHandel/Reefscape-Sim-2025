@@ -1,9 +1,10 @@
-"""Thin a cadimport GLB: each primitive (one color) decimated to a share of its triangles, keeping
+"""Thin a cadimport GLB: each primitive (one color, in each node) decimated to a share of its triangles, keeping
 each surface's own normals, and its vertices shared where position and normal agree.
 usage: glbslim.py <in.glb> <out.glb> <keep 0..1>"""
-import json, struct, sys
+import json, sys
 import numpy as np
 sys.path.insert(0, __import__("os").path.dirname(__file__))
+import glbio
 src = open(__import__("os").path.join(__import__("os").path.dirname(__file__), "cadimport.py")).read()
 a = src.index("import fast_simplification"); b = src.index("    return C, NC, np.arange(len(C)).reshape(-1, 3)\n") + len("    return C, NC, np.arange(len(C)).reshape(-1, 3)\n")
 exec(src[a:b])
@@ -33,50 +34,35 @@ def cluster(P, N, T, target):
     bad = np.einsum("ij,ij->i", NC, FN) < 0.5
     NC[bad] = FN[bad]
     return C, NC, np.arange(len(C)).reshape(-1, 3)
-d = open(inp, "rb").read()
-jl = struct.unpack("<I", d[12:16])[0]
-g = json.loads(d[20:20 + jl]); binoff = 20 + jl + 8
-def arr(ai, dt, w):
-    a = g["accessors"][ai]; v = g["bufferViews"][a["bufferView"]]
-    o = binoff + v["byteOffset"] + a.get("byteOffset", 0)
-    return np.frombuffer(d, dtype=dt, count=a["count"] * w, offset=o).reshape(-1, w) if w > 1 else np.frombuffer(d, dtype=dt, count=a["count"], offset=o)
-prims = []
-for pr in g["meshes"][0]["primitives"]:
-    P = arr(pr["attributes"]["POSITION"], "<f4", 3).astype(np.float64)
-    N = arr(pr["attributes"]["NORMAL"], "<f4", 3).astype(np.float64)
-    T = arr(pr["indices"], "<u4", 1).reshape(-1, 3).astype(np.int64)
+nodes, asset = glbio.read_glb(inp)
+# (each color thinned as one, whichever nodes its parts are in, so the simplifier spends its triangles
+# where the detail is (a compliant star's spokes) as it would on the whole link; then each triangle back
+# to the node of the part it came from)
+mats = {}
+for k, nd in enumerate(nodes):
+    for m, P, N, T in nd["prims"]:
+        mats.setdefault(json.dumps(m, sort_keys=True), []).append((k, P, N, T))
+out = [[] for _ in nodes]
+for mk, parts in mats.items():
+    off = np.cumsum([0] + [len(p[1]) for p in parts])[:-1]
+    P = np.concatenate([p[1] for p in parts]); N = np.concatenate([p[2] for p in parts])
+    T = np.concatenate([p[3] + o for p, o in zip(parts, off)])
+    label = np.concatenate([np.full(len(p[1]), p[0]) for p in parts])
     target = max(200, int(len(T) * keep))
     if len(T) > target:
         P1, N1, T1 = decimate(P, N, T, target)
         if len(T1) > 1.6 * target:
             P1, N1, T1 = cluster(P, N, T, target)
+        lab = label[cKDTree(P).query(P1[T1].mean(axis=1))[1]] if len(nodes) > 1 else np.zeros(len(T1), int)
         P, N, T = P1, N1, T1
-    # (share vertices: same place, same normal)
-    key = np.concatenate([np.round(P / 1e-5), np.round(N * 500)], axis=1).astype(np.int64)
-    _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
-    P, N, T = P[first], N[first], inv.reshape(-1)[T]
-    prims.append((g["materials"][pr["material"]], P.astype("<f4"), N.astype("<f4"), T.astype("<u4")))
-bins = bytearray(); views = []; accs = []; out_prims = []; mats = []
-def add(data, target, count, ctype, typ, mn=None, mx=None):
-    while len(bins) % 4: bins.append(0)
-    views.append({"buffer": 0, "byteOffset": len(bins), "byteLength": len(data), "target": target}); bins.extend(data)
-    a = {"bufferView": len(views) - 1, "componentType": ctype, "count": count, "type": typ}
-    if mn is not None: a["min"] = mn; a["max"] = mx
-    accs.append(a); return len(accs) - 1
-tris = 0
-for m, P, N, T in prims:
-    pa = add(P.tobytes(), 34962, len(P), 5126, "VEC3", P.min(0).tolist(), P.max(0).tolist())
-    na = add(N.tobytes(), 34962, len(N), 5126, "VEC3")
-    ia = add(T.tobytes(), 34963, T.size, 5125, "SCALAR")
-    mats.append(m); out_prims.append({"attributes": {"POSITION": pa, "NORMAL": na}, "indices": ia, "material": len(mats) - 1})
-    tris += len(T)
-g2 = {"asset": g["asset"], "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}], "meshes": [{"primitives": out_prims}],
-      "materials": mats, "accessors": accs, "bufferViews": views, "buffers": [{"byteLength": len(bins)}]}
-js = json.dumps(g2).encode()
-while len(js) % 4: js += b" "
-while len(bins) % 4: bins.append(0)
-with open(outp, "wb") as f:
-    f.write(struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(bins)))
-    f.write(struct.pack("<II", len(js), 0x4E4F534A)); f.write(js)
-    f.write(struct.pack("<II", len(bins), 0x004E4942)); f.write(bins)
-print(f"{outp}: {tris} triangles, {len(bins) / 1e6:.1f} MB")
+    else:
+        lab = label[T[:, 0]]
+    for k in np.unique(lab):
+        t = T[lab == k]
+        # (share vertices: same place, same normal)
+        key = np.concatenate([np.round(P[t.reshape(-1)] / 1e-5), np.round(N[t.reshape(-1)] * 500)], axis=1).astype(np.int64)
+        _, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+        out[k].append((json.loads(mk), P[t.reshape(-1)][first], N[t.reshape(-1)][first], inv.reshape(-1, 3)))
+for nd, prims in zip(nodes, out): nd["prims"] = prims
+tris, size = glbio.write_glb(outp, nodes, asset)
+print(f"{outp}: {tris} triangles, {len(nodes)} nodes, {size / 1e6:.1f} MB")

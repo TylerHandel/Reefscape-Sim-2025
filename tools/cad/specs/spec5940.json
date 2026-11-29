@@ -1,10 +1,13 @@
 {"frame": [[0,-1,0],[0,0,1],[-1,0,0]], "origin": [0,0,0],
  "links": [
-  {"name": "intake", "match": ["A-0300 Intake"], "origin": [0.129, 0.181, 0.0]},
-  {"name": "stage", "match": ["Stage 1"], "origin": [0, 0, 0]},
-  {"name": "carriage", "match": ["Stage 2"], "origin": [0, 0, 0]},
-  {"name": "pivot", "match": ["A-0500 End Effector"], "origin": [-0.19, 0.2475, 0.095]},
+  {"name": "intake", "match": ["A-0300 Intake"], "origin": [0.31, 0.311, 0.0]},
+  {"name": "stage", "match": ["Stage 1"], "origin": [-0.19, 0, 0]},
+  {"name": "carriage", "match": ["Stage 2"], "origin": [-0.19, 0, 0]},
+  {"name": "pivot", "match": ["A-0500 End Effector"], "origin": [-0.19, 0.2475, 0.0], "rot": 1.95477},
   {"name": "chassis", "match": ["A-0100 Drivebase", "A-0200 Elevator", "A-0400 Indexer", "A-0600 Climber"], "origin": [0, 0, 0]}
  ],
- "skip": ["screw", "\\bnut\\b", "nylock", "washer", "rivet", "\\bbolt\\b", "Bumper", "^Conne", "Ferrule", "Zip Tie"],
+ "skip": ["screw", "\\bnut\\b", "nylock", "washer", "\\brivet", "\\bbolt\\b", "Bumper", "^Conne", "Ferrule", "Zip Tie"],
+ "drop": [["(^|/ )Coral( /|$)", "a CORAL (the game piece) in the intake"]],
+ "spin": ["A-0400 Indexer <1> / WCP-0338 /"],
+ "spin_as": [["A-0400 Indexer <1> / WCP-0338 /", "belt", "z"]],
  "min_part": 0.012}

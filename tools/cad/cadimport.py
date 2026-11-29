@@ -7,9 +7,24 @@ spec.json:
   {"frame": [[3x3 rows: robot axes in CAD coords]], "origin": [x,y,z] (CAD, robot center on carpet),
    "links": [{"name": "intake", "match": ["A-0300 Intake"], "origin": [x,y,z robot frame at CAD pose],
               "rot": angle about z (rad) of the link frame at CAD pose}],
-   "skip": [regexes], "min_part": 0.012}
+   "skip": [regexes: hardware not worth drawing], "drop": [[regex, why, (box: x0,x1,y0,y1,z0,z1 robot
+   frame, where its middle is)]: parts that aren't the robot's (a game piece, a field element, a
+   placeholder) left out, each counted],
+   "spin": [regexes: parts (full name path) that turn with a roller although not named as wheels],
+   "drive": [regexes: parts that may be swerve wheels although not named as wheels],
+   "steer": [regexes: the parts of a swerve module that steer with its wheel (its fork)],
+   "spin_as": [[regex, the sim's roller group, +1/-1/"z"]: what runs a roller where the sim's rollers
+   aren't laid out as the CAD's],
+   "min_part": 0.012}
+
+Every roller (a part named as a wheel, star, roller..., or matched by "spin"), with the round parts on
+its axis next to it (hubs, hex shafts, pulleys, spacers, tubes), is a node of its own in its link's
+GLB, its extras {"spin": {"axis", "center" (link frame), "radius", "half" (half its length along the
+axis), "drive" (a swerve wheel), "parts", ...}}: the app turns it about that axis (spinparts.py). Its
+vertices stay in the link's frame (the node's transform is the identity), so every tool treats all
+meshes alike.
 """
-import json, math, os, re, struct, sys
+import json, math, os, re, sys
 
 from OCP.STEPCAFControl import STEPCAFControl_Reader
 from OCP.TDocStd import TDocStd_Document
@@ -30,6 +45,8 @@ from OCP.BRepBndLib import BRepBndLib
 from OCP.Interface import Interface_Static
 from OCP.BRepTools import BRepTools
 import numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import glbio, spinparts
 
 step, spec_path, outdir = sys.argv[1], sys.argv[2], sys.argv[3]
 spec = json.load(open(spec_path))
@@ -37,6 +54,8 @@ os.makedirs(outdir, exist_ok=True)
 F = spec["frame"]
 O = spec["origin"]
 skip = [re.compile(p, re.I) for p in spec.get("skip", [])]
+drop = [(re.compile(d[0], re.I), d[1], d[2] if len(d) > 2 else None) for d in spec.get("drop", [])]
+dropped_by = {d[1]: 0 for d in spec.get("drop", [])}
 MIN_PART = spec.get("min_part", 0.012)
 
 Interface_Static.SetCVal_s("xstep.cascade.unit", "M")
@@ -115,6 +134,12 @@ def decimate(P, N, T, target):
     # (where no original normal faces the new face's way, its own flat normal)
     bad = np.einsum("ij,ij->i", NC, FN) < 0.5
     NC[bad] = FN[bad]
+    # (a corner the simplifier flung off the surface, farther from every original vertex than that
+    # vertex's own edges reach: its triangles are spikes, not the part)
+    tl = np.linalg.norm(P[T] - P[T[:, [1, 2, 0]]], axis=2).max(axis=1)
+    reach = np.zeros(len(P)); np.maximum.at(reach, T.reshape(-1), np.repeat(tl, 3))
+    keep = (d[:, 0] < np.maximum(0.004, 1.2 * reach[idx[:, 0]])).reshape(-1, 3).all(axis=1)
+    C = C.reshape(-1, 3, 3)[keep].reshape(-1, 3); NC = NC.reshape(-1, 3, 3)[keep].reshape(-1, 3)
     return C, NC, np.arange(len(C)).reshape(-1, 3)
 def link_for(path, center=None):
     """the first link whose names (any, if it gives none) and region (robot frame, the part's
@@ -177,6 +202,7 @@ def inches(name):
     return float(m.group(1)) if m else None
 
 out = {l["name"]: {"meshes": {}, "hulls": [], "rollers": []} for l in links}
+recs = []
 dropped = 0
 for k, (shape, path, col) in enumerate(leaves):
     leaf = path[-1]
@@ -189,6 +215,10 @@ for k, (shape, path, col) in enumerate(leaves):
     diag = math.dist((x0, y0, z0), (x1, y1, z1))
     if diag < MIN_PART: continue
     rc = to_robot(((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2))
+    # (not the robot: by name, and where a name isn't enough, where it is (robot frame, its middle))
+    why = next((w for d, w, reg in drop if d.search(full) and (reg is None or all(reg[2 * i] <= rc[i] <= reg[2 * i + 1] for i in range(3)))), None)
+    if why is not None:
+        dropped_by[why] += 1; continue
     li = link_for(path, rc)
     parts_out.append({"path": full, "center": [round(v, 4) for v in rc], "size": [round(abs(v), 4) for v in rot_robot((x1 - x0, y1 - y0, z1 - z0))], "link": links[li]["name"] if li is not None else None})
     if li is None:
@@ -218,7 +248,6 @@ for k, (shape, path, col) in enumerate(leaves):
     BRepMesh_IncrementalMesh(shape, lin / U, False, 0.3, True)
     A, bvec = link_affine(L)
     rgb = tuple(round(v, 3) for v in (col or (0.6, 0.6, 0.62)))
-    mesh = out[L["name"]]["meshes"].setdefault(rgb, {"P": [], "N": [], "T": [], "n": 0})
     part_pts = []; part_tris = 0; part_P = []; part_N = []; part_T = []; part_n = 0
     ex = TopExp_Explorer(shape, TopAbs_FACE)
     while ex.More():
@@ -247,8 +276,8 @@ for k, (shape, path, col) in enumerate(leaves):
     BRepTools.Clean_s(shape)
     if part_P:
         P, N, T = decimate(np.concatenate(part_P), np.concatenate(part_N), np.concatenate(part_T), min(part_tris, max(800, int(30000 * diag))))
-        mesh["P"].append(P.astype(np.float32)); mesh["N"].append(N.astype(np.float32))
-        mesh["T"].append((T + mesh["n"]).astype(np.uint32)); mesh["n"] += len(P)
+        recs.append({"link": L["name"], "rgb": rgb, "P": P.astype(np.float32), "N": N.astype(np.float32), "T": T.astype(np.uint32),
+                     "leaf": leaf, "full": full})
         kept[0] += part_tris; kept[1] += len(T)
     heavy.append((part_tris, full[-90:]))
     if not kind and part_pts:
@@ -258,43 +287,15 @@ for k, (shape, path, col) in enumerate(leaves):
         out[L["name"]]["hulls"].append({"name": leaf, "points": Pa[ext].round(5).tolist()})
     if k % 100 == 0: print(f"  {k}/{len(leaves)} tris {kept[0]} -> {kept[1]}", flush=True)
 
-def write_glb(path, meshes):
-    """one primitive per color: positions, normals, indices (u32)"""
-    bins = bytearray(); views = []; accs = []; prims = []; mats = []
-    def add(data, target, count, ctype, typ, mn=None, mx=None):
-        while len(bins) % 4: bins.append(0)
-        views.append({"buffer": 0, "byteOffset": len(bins), "byteLength": len(data), "target": target}); bins.extend(data)
-        a = {"bufferView": len(views) - 1, "componentType": ctype, "count": count, "type": typ}
-        if mn is not None: a["min"] = mn; a["max"] = mx
-        accs.append(a); return len(accs) - 1
-    for rgb, mm in meshes.items():
-        if not mm["T"]: continue
-        P = np.concatenate(mm["P"]); N = np.concatenate(mm["N"]); T = np.concatenate(mm["T"])
-        pb = P.astype("<f4").tobytes(); nb = N.astype("<f4").tobytes(); ib = T.astype("<u4").tobytes()
-        mn = P.min(axis=0).tolist(); mx = P.max(axis=0).tolist()
-        pa = add(pb, 34962, len(P), 5126, "VEC3", mn, mx); na = add(nb, 34962, len(N), 5126, "VEC3"); ia = add(ib, 34963, len(T) * 3, 5125, "SCALAR")
-        metal = 0.6 if max(rgb) - min(rgb) < 0.08 and sum(rgb) / 3 > 0.45 else 0.1
-        mats.append({"pbrMetallicRoughness": {"baseColorFactor": [*rgb, 1.0], "metallicFactor": metal, "roughnessFactor": 0.55}})
-        prims.append({"attributes": {"POSITION": pa, "NORMAL": na}, "indices": ia, "material": len(mats) - 1})
-    g = {"asset": {"version": "2.0", "generator": "reefscape-sim cadimport"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
-         "meshes": [{"primitives": prims}], "materials": mats, "accessors": accs, "bufferViews": views, "buffers": [{"byteLength": len(bins)}]}
-    js = json.dumps(g).encode()
-    while len(js) % 4: js += b" "
-    while len(bins) % 4: bins.append(0)
-    with open(path, "wb") as f:
-        f.write(struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(bins)))
-        f.write(struct.pack("<II", len(js), 0x4E4F534A)); f.write(js)
-        f.write(struct.pack("<II", len(bins), 0x004E4942)); f.write(bins)
-
 if PARTSONLY:
     json.dump(parts_out, open(os.path.join(outdir, "parts.json"), "w")); print(f"{len(parts_out)} parts listed"); sys.exit(0)
-phys = {}
-for l in links:
-    o = out[l["name"]]
-    write_glb(os.path.join(outdir, f"{l['name']}.glb"), o["meshes"])
-    phys[l["name"]] = {"hulls": o["hulls"], "rollers": o["rollers"]}
-    tris = sum(sum(len(t) for t in m["T"]) for m in o["meshes"].values())
-    print(f"{l['name']}: {tris} triangles, {len(o['hulls'])} hulls, {len(o['rollers'])} rollers")
+phys = {l["name"]: {"hulls": out[l["name"]]["hulls"], "rollers": out[l["name"]]["rollers"]} for l in links}
+if os.environ.get("RECDUMP"):
+    # (everything the GLBs are made from, to make them again without the STEP: spinparts.py)
+    import pickle
+    pickle.dump({"recs": recs, "dropped_by": dropped_by}, open(os.path.join(outdir, "recs.pkl"), "wb"), protocol=4)
+spinparts.write_links(recs, spec, outdir)
+for why, n in dropped_by.items(): print(f"left out {n} parts: {why}")
 json.dump(phys, open(os.path.join(outdir, "physics.json"), "w"))
 json.dump(parts_out, open(os.path.join(outdir, "parts.json"), "w"))
 print(f"dropped {dropped} parts outside any link; triangles {kept[0]} -> {kept[1]}")
