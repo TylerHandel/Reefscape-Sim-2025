@@ -60,6 +60,24 @@ Robots built for it can take a CORAL while holding an ALGAE.
 
 Start isn't in the original spec: it was free, so it starts (and restarts) the match.
 
+## Cameras
+
+As REBUILT's (D-pad left / V cycles them; the right stick's click / T turns the view round 180°,
+the same shot from the other side of your robot, and the drive turns with it):
+
+- **Driver Station**: your eyes at the glass of your DRIVER STATION (DS 2, the middle one; each is
+  72 in wide, 3 across the wall between the CORAL STATIONS), turning to follow your robot. Driving is
+  field-centric, as a real driver's: up is always straight downfield, away from your ALLIANCE WALL.
+  Turned round: from straight across the field, behind the other wall.
+- **Follow** (behind and above your robot, toward your wall), **Robot Chase** (behind it as it
+  faces), **Overhead** (the whole field, downfield up the screen), **Broadcast** (high on the long
+  side). In these, up drives away from the camera, toward your robot (Overhead: up the screen).
+
+When an end's solid part (the DRIVER STATIONS' diamond plate under their glass, the CORAL STATIONS)
+is about to come between the camera and your robot, that whole end fades out over a short ramp, so
+it's gone before it would hide your robot. The BARGE's trusses and a REEF's solid column fade to a
+ghost the same way when they're in the way.
+
 ## HUD
 
 A scoreboard at the top: each alliance's score with how it's made up (CORAL on L1-L4, ALGAE in the

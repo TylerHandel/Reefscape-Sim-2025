@@ -63,7 +63,7 @@ fn read(keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, mut sim: ResMut<
     if hit(GamepadButton::DPadUp) || kh(KeyCode::KeyR) { modes.algae = false; }
     if hit(GamepadButton::DPadDown) || kh(KeyCode::KeyF) { modes.algae = true; }
     if hit(GamepadButton::DPadLeft) || kh(KeyCode::KeyV) { rig.cycle(); }
-    if hit(GamepadButton::RightThumb) || kh(KeyCode::KeyT) { rig.flip = !rig.flip; rig.snap = true; }
+    if hit(GamepadButton::RightThumb) || kh(KeyCode::KeyT) { rig.toggle_flip(); }
     let level = if hit(GamepadButton::North) || kh(KeyCode::Digit4) || kh(KeyCode::KeyU) { Some(4) }
         else if hit(GamepadButton::West) || kh(KeyCode::Digit3) || kh(KeyCode::KeyI) { Some(3) }
         else if hit(GamepadButton::East) || kh(KeyCode::Digit2) || kh(KeyCode::KeyO) { Some(2) }
