@@ -3,10 +3,11 @@
 //!     ("the offset pivot enables a stowed configuration with very low CG"), a two-stage cascade
 //!     extension (3 Kraken X60, 6.28:1);
 //!   - a wrist (Kraken X44, over 180 degrees) carrying the intake, which is also the scorer: a
-//!     pass-through channel that takes a CORAL lengthwise between four vertical wheels (2 Kraken X44)
-//!     over a row of horizontal wheels (a Kraken X60), from the ground, the CORAL STATION or a mark,
-//!     and puts it out either end; an upper compliant roller over the horizontal wheels grips an
-//!     ALGAE (from the ground or the REEF) against them.
+//!     pass-through channel, open underneath, that takes a CORAL lengthwise between four vertical
+//!     wheels (2 Kraken X44) under a row of horizontal wheels at its mouth (a Kraken X60), from the
+//!     ground, the CORAL STATION or a mark, and puts it out either end; an upper compliant roller
+//!     over the horizontal wheels takes an ALGAE (from the ground or the REEF) into the mouth with
+//!     them. Every part where their CAD has it (build()); the intake rides just over the carpet.
 //! The CORAL is held by those wheels alone, and leaves by them: nothing moves it but its contacts.
 //!
 //! Its code follows theirs (github.com/FRCTeam2910/2025CompetitionRobot-Public: IntakeSubsystem,
@@ -39,19 +40,35 @@ use crate::rollers::Roller;
 const PIVOT: [f32; 2] = [-0.261, 0.324];
 const ARM: f32 = 0.62;
 const EXT: f32 = 1.4;
-/// the wrist's pivot sits this far off the arm's line (the arm's +y; it hangs below): folded back
-/// under the arm the intake clears it, and reaching the carpet ahead the arm stays over the bumper
+/// the wrist's pivot sits this far off the arm's line (the arm's +y; it hangs below), at the end of
+/// the arm's tubes, which hang below the pivot's line, as in their CAD
 const WRIST_UP: f32 = -0.16;
-/// on the wrist: where a held CORAL's middle is (along the channel), and a held ALGAE's (where the
-/// soft ball sits, pulled down into the horizontal wheels and back against the plate behind it,
-/// squashed by the ALGAE roller over it: lower than a whole ball laid across the wheels' tops,
-/// SEAT, which is what the plate and the rollers are placed from)
-const CORAL_AT: f32 = 0.14;
-const ALGAE_AT: [f32; 2] = [0.13, 0.26];
-const SEAT: [f32; 2] = [0.16, CORAL_OR + 0.05 + 0.2064 - 0.02];
-/// the channel: half its width between the vertical wheels' faces, its floor and roof
-const HALF_W: f32 = CORAL_OR + 0.006;
-const FLOOR: f32 = -CORAL_OR;
+/// the intake on the wrist, as in their CAD (the wrist's frame: x along the channel, from the pivot
+/// out to the mouth; y up from the channel to the motors): a channel open underneath, under the plate
+/// the motors sit on, hanging below the wrist's pivot, out to the horizontal wheels at its mouth; the
+/// four vertical wheels (two each side, one over the other, on vertical shafts) hold a CORAL between
+/// them in it; the upper compliant roller over the mouth, on gussets either side; nothing behind the
+/// channel (it passes through)
+/// where a held CORAL's axis is in it (midway between the upper and lower vertical wheels, which
+/// squeeze it a centimeter each, as compliant wheels do; just under the plate),
+/// and its middle (out from under the back sensor to the front one, its ends either side of them)
+const CH_Y: f32 = -0.1305;
+const CORAL_AT: f32 = 0.21;
+/// the vertical wheels (4 in compliant wheels): along the channel, either side of it, their heights,
+/// their radius and half-thickness
+const VW_X: f32 = 0.1395;
+const VW_Z: f32 = 0.095;
+const VW_Y: [f32; 2] = [-0.0875, -0.1735];
+const VW_R: f32 = 0.056;
+const VW_HALF: f32 = 0.0145;
+/// the lowest of it: the lower vertical wheels' undersides (their tread's edge)
+const LOW: f32 = -0.189;
+/// the horizontal wheels over the mouth (the CORAL's) and the upper compliant roller over them (both
+/// on the horizontal wheels' motor): their middles and radii
+const HW: [f32; 3] = [0.2505, -0.0555, 0.0255];
+const UR: [f32; 3] = [0.2775, 0.125, 0.025];
+/// a held ALGAE's middle: in the mouth, against both (their code takes and holds one with them)
+const ALGAE_AT: [f32; 2] = [0.4746, 0.0039];
 
 /// The arm's joints for the wrist's reference point `at` (on the wrist's x axis, `e` along it) at
 /// robot-frame (x, y), the wrist pointing `pitch` (rad, from forward, up +): pivot, extension, wrist
@@ -144,36 +161,44 @@ fn debounce(now: bool, was: bool, t: &mut f32, dt: f32) -> bool {
     if (now && *t > 0.06) || (!now && *t > 0.25) { *t = 0.0; now } else { was }
 }
 
-/// one of their ArmPoseConstants: (extension (in), shoulder (deg), wrist (deg, from the arm)) as our
-/// joints (their shoulder's zero is the arm level, forward, as our pivot's; their wrist's is the
-/// intake in line with the arm, as ours)
+/// their shoulder's zero: the arm down on its stop, as their CAD has it STOWED, 3.1 degrees over level
+/// (our pivot's zero); and their wrist's then the channel level, as in the CAD (STOWED's 125 degrees
+/// is the channel's 125 over level there)
+const SHOULDER_ZERO: f32 = 3.1;
+
+/// one of their ArmPoseConstants: (extension (in), shoulder (deg), wrist (deg)) as our joints (our
+/// pivot's zero the arm level, forward; our wrist's the channel in line with the arm)
 fn arm(ext: f32, shoulder: f32, wrist: f32) -> [f32; 3] {
     let d = std::f32::consts::PI / 180.0;
-    [shoulder * d, ext * IN, wrist * d]
+    [(shoulder + SHOULDER_ZERO) * d, ext * IN, (wrist - SHOULDER_ZERO) * d]
 }
 
 impl Spectre {
     fn joints_for(&self, p: Pose2910) -> [f32; 3] {
         let d = std::f32::consts::PI / 180.0;
         match p {
-            // (STOWED: the arm down level, the intake folded up over it pointing up and back, all of
-            // it inside the frame's perimeter)
+            // (STOWED: the arm down on its stop, the intake folded up over it pointing up and back,
+            // all of it inside the frame's perimeter: their CAD's pose)
             Pose2910::Stow => arm(0.0, 0.0, 125.0),
             // (HOLD_CORAL_TELEOP: the arm up, the CORAL in the intake pointing up and back over the
-            // robot, resting on its back stop)
+            // robot, held between its vertical wheels)
             Pose2910::HoldCoral => arm(0.0, 70.5, 80.0),
-            // (the intake level on the carpet ahead of the bumpers, its lip down on it)
-            Pose2910::Ground => reach(0.90, -0.02, -2.0 * d, 0.46, FLOOR - 0.026),
-            // (facing the CORAL STATION, its intake's lip up in the opening, the channel in line with
-            // the chute: the CORAL slides down the chute straight into it)
+            // (GROUND_CORAL_STRAIGHT: the arm down, retracted, the intake level just ahead of the
+            // bumpers, riding just over the carpet (its lowest, the lower vertical wheels' undersides,
+            // 6 mm off it at their -2 degrees, about as their CAD has it with the arm on its stop): a
+            // CORAL lying there is between its wheels, and goes in until its end is against the
+            // bumper, under the back sensor)
+            Pose2910::Ground => reach(0.57, 0.006, -2.0 * d, VW_X + VW_R, LOW),
+            // (facing the CORAL STATION, the channel in line with the chute: the CORAL slides down the
+            // chute straight into it)
             // (their STATION_CORAL, 38 degrees, is for the robot turned to the station as their
             // driver snaps it; square to it, as here, the CORAL comes down the chute at 55)
-            Pose2910::Station => reach(0.50, 1.00, 55.0 * d, 0.36, FLOOR - 0.008),
-            // (L1: their L1 poses are for a CORAL held across the intake (L1_CORAL_BASE), or
-            // pointing it up and out (L1_CORAL_FRONT); held straight, as ours always is, those lay
-            // it out past the trough onto the REEF's top. Here the intake's mouth just over the
-            // trough, tipped 18 degrees down, the CORAL let out of it slowly to slide in)
-            Pose2910::Level(1) => reach(0.42, 0.64, -18.0 * d, CORAL_AT, 0.0),
+            // (the mouth's underside, where a CORAL in the channel has its own, on the line of the chute's
+            // floor, just short of the opening)
+            Pose2910::Station => reach(0.44, 0.925, 55.0 * d, 0.29, CH_Y - CORAL_OR - 0.008),
+            // (L1_CORAL_BASE: the arm low over the front, the intake pointing up and out over the
+            // trough; the CORAL let out of it slowly, to fall in)
+            Pose2910::Level(1) => arm(0.0, 35.0, -8.0),
             Pose2910::Level(l) => {
                 // (over the back (they score out the robot's back unless turning to its front is
                 // quicker, and always in auto): the intake pointing back and down at the BRANCH, as
@@ -189,15 +214,16 @@ impl Spectre {
                 // tip; at L4 further, its rim well over the pipe's top as the robot drives in under
                 // it, arm up, from half a meter out)
                 let along = if l == 4 { 0.23 } else { 0.17 };
-                reach(-tip - a.cos() * along, h - a.sin() * along, a, CORAL_AT, 0.0)
+                reach(-tip - a.cos() * along, h - a.sin() * along, a, CORAL_AT, CH_Y)
             }
             // (an ALGAE on the REEF: low ones at 0.93 m, high ones 1.32 m, where the soft ball
-            // settles on its face's pipes; the intake put where it sits in it, the wheels under it
-            // pulling it in and off the BRANCHES)
-            // (then, holding it, higher: up and over the BRANCHES' rise as it's pulled out)
+            // settles on its face's pipes; the intake level, as their L2/L3_REEF_ALGAE_FRONT hold it,
+            // its mouth on the ALGAE; then, holding it, higher: up and over the BRANCHES' rise as
+            // it's pulled out)
             Pose2910::AlgaeReef(high) => reach(0.66, if high { 1.32 } else { 0.93 } + if self.algae { 0.15 } else { 0.0 }, 0.0, ALGAE_AT[0], ALGAE_AT[1]),
-            Pose2910::AlgaeGround => reach(0.75, 0.21, -25.0 * d, SEAT[0], SEAT[1]),
-            // (HOLD_ALGAE: the arm upright, the intake pointing up and forward, the ALGAE on it)
+            // (one on the carpet: the intake level, its mouth on the ALGAE's back, just over the carpet)
+            Pose2910::AlgaeGround => reach(0.75, 0.21, 0.0, ALGAE_AT[0], ALGAE_AT[1]),
+            // (HOLD_ALGAE: the arm upright, the intake pointing up and forward, the ALGAE on its mouth)
             Pose2910::HoldAlgae => arm(0.0, 90.0, -20.0),
             // (NET_ALGAE_PREP: the arm upright and out, the intake pointing up and out over the
             // BARGE; then shooting, NET_ALGAE: out the rest of the way as it throws it, wheels full)
@@ -209,9 +235,7 @@ impl Spectre {
     }
 }
 
-/// zones (on the wrist), their four CANranges: the back one and the front one in the channel (a
-/// CORAL's end in front of them: they see 7 cm), and two either side of the mouth, out past the
-/// front vertical wheels (they see a CORAL lying across the mouth); and an ALGAE held (their code
+/// zones (on the wrist), their four CANranges (build() places them); and an ALGAE held (their code
 /// knows that by the horizontal wheels' motor slowing under it)
 const Z_BACK: usize = 0;
 const Z_FRONT: usize = 1;
@@ -318,12 +342,8 @@ impl Brain for Spectre {
         io.spin("top", top);
         io.spin("left", left);
         io.spin("right", right);
-        // (the funnel's belts, off the front vertical wheels, at half their surface speed: one
-        // lying nearly across isn't flung aside before they've turned it)
-        io.spin("left_f", left * 0.5);
-        io.spin("right_f", right * 0.5);
-        // (the upper compliant roller, on the horizontal wheels' motor: its underside runs the
-        // other way, so an ALGAE between them is carried by both)
+        // (the upper compliant roller, on the horizontal wheels' motor by a belt: it runs the other
+        // way, so an ALGAE in the mouth against both is pulled in by both)
         io.spin("algae", -top);
     }
     fn holding(&self) -> (bool, bool) { (self.coral, self.algae) }
@@ -347,115 +367,70 @@ pub fn build() -> Build {
     // (each joint's top speed and acceleration their motion profiles': the shoulder 1000 deg/s and
     // 600 deg/s/s, the extension 200 in/s and 400 in/s/s, the wrist 2000 deg/s and 4500 deg/s/s)
     let joints = vec![
-        Joint::new("pivot", JointKind::Turn(Vector::Z), Parent::Chassis, Pose::from_parts(Vector::new(PIVOT[0], PIVOT[1], 0.0), Rotation::IDENTITY), -25.0 * d, 110.0 * d, 1000.0 * d, 600.0 * d, 0.0),
+        Joint::new("pivot", JointKind::Turn(Vector::Z), Parent::Chassis, Pose::from_parts(Vector::new(PIVOT[0], PIVOT[1], 0.0), Rotation::IDENTITY), -25.0 * d, 110.0 * d, 1000.0 * d, 600.0 * d, SHOULDER_ZERO * d),
         Joint::new("extend", JointKind::Slide(Vector::X), Parent::Link(0), Pose::IDENTITY, 0.0, EXT, 200.0 * IN, 400.0 * IN, 0.0),
-        Joint::new("wrist", JointKind::Turn(Vector::Z), Parent::Link(1), Pose::from_parts(Vector::new(ARM, WRIST_UP, 0.0), Rotation::IDENTITY), -200.0 * d, 230.0 * d, 2000.0 * d, 4500.0 * d, 125.0 * d),
+        Joint::new("wrist", JointKind::Turn(Vector::Z), Parent::Link(1), Pose::from_parts(Vector::new(ARM, WRIST_UP, 0.0), Rotation::IDENTITY), -200.0 * d, 230.0 * d, 2000.0 * d, 4500.0 * d, (125.0 - SHOULDER_ZERO) * d),
         // (the arm's middle stage, carried along with the end one: nothing on it but how it looks)
         Joint::new("arm1", JointKind::Slide(Vector::X), Parent::Link(0), Pose::IDENTITY, 0.0, EXT / 2.0, 100.0 * IN, 200.0 * IN, 0.0),
     ];
     let mut parts: Vec<(Parent, ColliderBuilder, Option<(&'static str, Roller)>)> = Vec::new();
-    // the arm: its outer tube (the pivot's link) and its stages (the extension's), along the wrist's
-    // pivot's line (as in their CAD: the tubes hang below the pivot), ending well short of the wrist
-    // (its fork carries it): the intake folded back over the arm, as it scores over the back,
-    // clears them
-    parts.push((Parent::Link(0), ColliderBuilder::cuboid(0.2, 0.035, 0.05).translation(Vector::new(0.2, WRIST_UP, 0.0)), None));
-    parts.push((Parent::Link(1), ColliderBuilder::cuboid(0.165, 0.025, 0.04).translation(Vector::new(0.235, WRIST_UP, 0.0)), None));
-    // (its end: a fork, either side of the intake, to the wrist's pivot; the intake swings between
-    // its tines)
+    // the arm, as their CAD has it: its outer tube (the pivot's link), hanging below the pivot's
+    // line, and the block at its end the stages run in; the inner stage (the extension's), out to the
+    // wrist's pivot (the middle stage, between them, only drawn)
+    parts.push((Parent::Link(0), ColliderBuilder::cuboid(0.325, 0.042, 0.038).translation(Vector::new(0.225, -0.136, 0.0)), None));
+    parts.push((Parent::Link(0), ColliderBuilder::cuboid(0.05, 0.075, 0.054).translation(Vector::new(0.50, -0.15, 0.0)), None));
+    parts.push((Parent::Link(1), ColliderBuilder::cuboid(0.38, 0.05, 0.033).translation(Vector::new(0.28, -0.15, 0.0)), None));
+    // the wrist's intake, every part where their CAD has it (the wrist's frame, as the consts say):
+    // over the channel, the plate its motors sit on (thick, up into the motors over it, so a CORAL
+    // flung against it as the arm whips round can't get through; its front 2 cm, under the CANranges
+    // and just behind the horizontal wheels, which hang lower, left off: within the contacts' 2 cm
+    // look-ahead it caught a CORAL's rim coming in under them), and over that the wrist's hub, its
+    // plates and motors
+    parts.push((Parent::Link(2), ColliderBuilder::cuboid(0.0685, 0.0125, 0.152).translation(Vector::new(0.1315, -0.0575, 0.0)), None));
+    parts.push((Parent::Link(2), ColliderBuilder::cuboid(0.10, 0.055, 0.13).translation(Vector::new(0.08, -0.01, 0.0)), None));
     for s in [1.0f32, -1.0] {
-        parts.push((Parent::Link(1), ColliderBuilder::cuboid(0.12, 0.02, 0.006).translation(Vector::new(ARM - 0.1, WRIST_UP, s * 0.215)), None));
+        // (either side, under the plate: the posts at the channel's back, the brackets from them out
+        // to the bottoms of the vertical wheels' shafts and the bar along the side there (the channel
+        // open between them), and the gusset up to the upper roller)
+        parts.push((Parent::Link(2), ColliderBuilder::cuboid(0.0045, 0.0405, 0.005).translation(Vector::new(0.0695, -0.1105, s * 0.07)), None));
+        let (a, b) = (Vector::new(0.072, -0.154, s * 0.066), Vector::new(0.152, -0.154, s * 0.099));
+        let ab = b - a;
+        parts.push((Parent::Link(2), ColliderBuilder::cuboid(ab.length() / 2.0, 0.003, 0.007).position(Pose::from_parts((a + b) / 2.0, Rotation::from_rotation_y(-ab.z.atan2(ab.x)))).friction(0.1), None));
+        parts.push((Parent::Link(2), ColliderBuilder::cuboid(0.03, 0.003, 0.004).translation(Vector::new(0.13, -0.154, s * 0.148)), None));
+        let gusset: Vec<Vector> = [(0.104f32, -0.051f32), (0.104, -0.066), (0.127, -0.070), (0.259, -0.075), (0.276, -0.06), (0.301, 0.125), (0.289, 0.146), (0.262, 0.144)]
+            .iter().flat_map(|&(x, y)| [Vector::new(x, y, s * 0.152), Vector::new(x, y, s * 0.16)]).collect();
+        parts.push((Parent::Link(2), ColliderBuilder::convex_hull(&gusset).expect("gusset"), None));
     }
-    parts.push((Parent::Link(1), ColliderBuilder::cuboid(0.015, 0.02, 0.215).translation(Vector::new(ARM - 0.22, WRIST_UP, 0.0)), None));
-    // the wrist's intake, along its x from the wrist (0) to its mouth: its floor, a smooth thick
-    // plate (a thin one could slide into a CORAL's bore as a BRANCH does) and past it a ramped lip
-    // down to the carpet; the vertical wheels in pairs either side of the channel, the front pair out
-    // past the lip, squeezing a CORAL's sides a little (their treads give) to pull it in end first;
-    // over the channel the horizontal wheels (axis -z: positive pulls in, toward -x, along its top);
-    // past the front pair a funnel flaring out to steer a CORAL's end between them
+    // the vertical wheels: each side's pair on its own motor (+z the right, -z the left), their axes
+    // vertical (y), compliant: a CORAL between them (they squeeze one a centimeter each) pushes them
+    // apart, a softer give than the horizontal wheels'
     let (k, give) = (8000.0, 0.0);
-    // (no roof: the horizontal wheels over the channel are its top)
-    // (one wedge: flat under the channel, its front sloping down into the carpet's pile (a CORAL's
-    // edge meets only the slope, never the lip's edge), no seam to catch on)
-    {
-        let hw = HALF_W + 0.03;
-        let mut pts = Vec::new();
-        for z in [-hw, hw] {
-            for (x, y) in [(-0.02f32, FLOOR), (0.26, FLOOR), (0.46, FLOOR - 0.026), (0.46, FLOOR - 0.029), (0.26, FLOOR - 0.03), (-0.02, FLOOR - 0.03)] { pts.push(Vector::new(x, y, z)); }
-        }
-        parts.push((Parent::Link(2), ColliderBuilder::convex_hull(&pts).expect("floor").friction(0.12), None));
-        // (under where a held CORAL sits, the plate it's built on: thick, so a CORAL flung against
-        // the floor as the arm whips round can't get through it)
-        parts.push((Parent::Link(2), ColliderBuilder::cuboid(0.07, 0.03, hw).translation(Vector::new(0.05, FLOOR - 0.036, 0.0)), None));
-    }
-    for x in [0.06f32, 0.20, 0.34, 0.46] {
+    for y in VW_Y {
         for s in [1.0f32, -1.0] {
-            // (the front pair bigger and softer: a CORAL's end pushes between them easily, and
-            // they take it by its sides)
-            let (r, k) = if x > 0.4 { (0.036, 900.0) } else { (0.024, k) };
-            let c = Vector::new(x, 0.0, s * (CORAL_OR - 0.004 + r));
-            // (each side its own motor: +z the right, -z the left)
-            parts.push((Parent::Link(2), ColliderBuilder::cylinder(if x > 0.4 { 0.04 } else { 0.05 }, r).translation(c), Some((if s > 0.0 { "right" } else { "left" }, Roller::about(Vector::Y * s, c, r, give, k).press(Vector::Z * s)))));
+            let c = Vector::new(VW_X, y, s * VW_Z);
+            parts.push((Parent::Link(2), ColliderBuilder::cylinder(VW_HALF, VW_R).translation(c), Some((if s > 0.0 { "right" } else { "left" }, Roller::about(Vector::Y * s, c, VW_R, give, 2500.0).press(Vector::Z * s)))));
         }
     }
-    for x in [0.05f32, 0.17, 0.29, 0.41] {
-        let r = 0.025;
-        let c = Vector::new(x, CORAL_OR + r + 0.003, 0.0);
-        parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.06, r).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("top", Roller::about(-Vector::Z, c, r, give, k).press(Vector::Y)))));
-    }
-    for s in [1.0f32, -1.0] {
-        // (one side longer than the other: a CORAL squarely across the mouth meets the long one's
-        // belt first, and it turns it)
-        let flare = 0.5f32;
-        let len = if s > 0.0 { 0.28 } else { 0.12 };
-        let c = Vector::new(0.49 + len / 2.0 * flare.cos(), 0.0, s * (CORAL_OR + 0.03 + len / 2.0 * flare.sin()));
-        // (each a belt running toward the mouth, off its side's front vertical wheel (their intake
-        // has none: these stand in for the reach of its front wheels, which take a CORAL off the
-        // carpet at an angle): a CORAL lying across the mouth has one end dragged in, which turns it
-        // end-first, and run against each other, as their code runs those wheels for one squarely
-        // across, they turn it harder)
-        let belt = Roller::belt(-Vector::new(flare.cos(), 0.0, s * flare.sin()), 0.0, 2000.0).press(Vector::new(-flare.sin(), 0.0, s * flare.cos()));
-        parts.push((Parent::Link(2), ColliderBuilder::cuboid(len / 2.0, CORAL_OR + 0.01, 0.006).position(Pose::from_parts(c, Rotation::from_rotation_y(-s * flare))), Some((if s > 0.0 { "right_f" } else { "left_f" }, belt))));
-    }
-    // the back stop (the CORAL stops against it), up past the horizontal wheels: upside down over
-    // the back, a CORAL's end pressed on them can't ride up over it
-    parts.push((Parent::Link(2), ColliderBuilder::cuboid(0.025, CORAL_OR + 0.04, HALF_W + 0.03).translation(Vector::new(-0.039, 0.02, 0.0)), None));
-    // the side plates the wheels ride in, and up from them the arms of the ALGAE roller
-    for s in [1.0f32, -1.0] {
-        parts.push((Parent::Link(2), ColliderBuilder::cuboid(0.23, 0.06, 0.004).translation(Vector::new(0.21, 0.01, s * (CORAL_OR + 0.075))), None));
-        parts.push((Parent::Link(2), ColliderBuilder::cuboid(0.03, 0.22, 0.004).translation(Vector::new(0.06, 0.28, s * 0.235)), None));
-    }
-    // (behind where an ALGAE sits, a plate between those arms: it stops there)
-    parts.push((Parent::Link(2), ColliderBuilder::cuboid(0.004, 0.17, 0.23).translation(Vector::new(SEAT[0] - crate::pieces::ALGAE_R - 0.012, SEAT[1] + 0.02, 0.0)), None));
-    // the ALGAE roller over the intake (the upper compliant wheels: a row of 70 mm wheels the
-    // intake's 0.3 m width, as their CAD has it): an ALGAE held between it and the horizontal wheels
-    // (axis -z: positive pulls an ALGAE in, toward -x, along its underside). On a long, soft swing
-    // that rests 12 cm into where a whole ball would lie: a soft ball pushes it up most of that and
-    // is squashed under it, 2-4 cm (20-40 N) as it's taken, 1-2 cm (15-20 N) held, however far
-    // it's pulled down into the wheels below. Its tread a little less grippy than the treaded wheels': the plate behind the ball
-    // (0.75 against its rubber) times the roller's grip under 1, so when the roller out-drives the
-    // wheels the spinning ball can't climb the plate and out over it
+    // the horizontal wheels over the mouth (axis -z: positive pulls a CORAL under them in, toward
+    // -x), and the upper compliant roller over them, the same motor's (an ALGAE in the mouth against
+    // both, each pulls it in)
     {
-        let r = 0.035;
-        let c = Vector::new(0.12, SEAT[1] + crate::pieces::ALGAE_R + r - 0.12, 0.0);
-        parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.15, r).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("algae", Roller::about(-Vector::Z, c, r, 0.0, 500.0).press(Vector::Y).travel(0.14).grip(1.15)))));
+        let c = Vector::new(HW[0], HW[1], 0.0);
+        parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.149, HW[2]).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("top", Roller::about(-Vector::Z, c, HW[2], give, k).press(Vector::Y)))));
+        let c = Vector::new(UR[0], UR[1], 0.0);
+        parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.149, UR[2]).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("algae", Roller::about(-Vector::Z, c, UR[2], 0.0, 2500.0).press(Vector::new(-0.85, 0.52, 0.0))))));
     }
-    // the front ALGAE roller, over the mouth: on a long sprung swing, an ALGAE coming in lifts it
-    // (it helps pull it in); one going out is pinched under it and shot out
-    {
-        let r = 0.035;
-        let c = Vector::new(SEAT[0] + 0.2, SEAT[1] + crate::pieces::ALGAE_R * 0.75 + r - 0.03, 0.0);
-        parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.15, r).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("algae", Roller::about(-Vector::Z, c, r, 0.0, 900.0).press(Vector::new(0.5, 0.87, 0.0)).travel(0.09)))));
-    }
+    // their four CANranges, over the channel looking down into it (a CORAL under one, it sees it): the
+    // back one and the front one along its middle, and two either side of the front one (both see a
+    // CORAL lying across the mouth); a CORAL's under one if its middle is within its half-length of
+    // it; and an ALGAE held (their code knows that by the horizontal wheels' motor slowing under it)
+    let half = crate::pieces::CORAL_LEN / 2.0;
     let zones = vec![
-        // (the back and front CANranges: a CORAL on the back stop has an end in front of each; one
-        // slid forward off it, only in front of the front one, and their code pulls it back in)
-        Zone { on: Parent::Link(2), center: Vector::new(0.02, 0.0, 0.0), half: Vector::new(0.035, 0.07, 0.05), ends: true },
-        Zone { on: Parent::Link(2), center: Vector::new(0.32, 0.0, 0.0), half: Vector::new(0.1, 0.07, 0.05), ends: true },
-        // (the front left and right ones, out past the front wheels either side: both see a CORAL
-        // only when it lies across the mouth)
-        Zone { on: Parent::Link(2), center: Vector::new(0.56, 0.0, -0.13), half: Vector::new(0.1, 0.06, 0.05), ends: true },
-        Zone { on: Parent::Link(2), center: Vector::new(0.56, 0.0, 0.13), half: Vector::new(0.1, 0.06, 0.05), ends: true },
-        // (an ALGAE seated between the rollers, not just touching them)
+        Zone { on: Parent::Link(2), center: Vector::new(0.08, CH_Y, 0.0), half: Vector::new(half, 0.06, 0.04), ends: false },
+        Zone { on: Parent::Link(2), center: Vector::new(0.201, CH_Y, 0.0), half: Vector::new(half, 0.06, 0.04), ends: false },
+        Zone { on: Parent::Link(2), center: Vector::new(0.22, CH_Y, -0.11), half: Vector::new(0.06, 0.07, 0.05), ends: true },
+        Zone { on: Parent::Link(2), center: Vector::new(0.22, CH_Y, 0.11), half: Vector::new(0.06, 0.07, 0.05), ends: true },
+        // (an ALGAE seated in the mouth, against both rollers, not just touching them)
         Zone { on: Parent::Link(2), center: Vector::new(ALGAE_AT[0], ALGAE_AT[1], 0.0), half: Vector::new(0.06, 0.05, 0.08), ends: false },
         // (held, it's held still while it's pressed down into the horizontal wheels, as it
         // rattles in them run full, and wherever it's rolled across the intake's width: their code
