@@ -29,6 +29,8 @@ fn main() {
         let c = s.command(&w, 0, cam_right);
         w.robots[0].cmd = c;
         w.step();
+        // (DUMP=1: the chassis' and the last piece's poses each step in full, to find where two runs part)
+        if std::env::var("DUMP").is_ok() { let r = &w.robots[0]; let b = &w.physics.bodies[r.body]; let pb = &w.physics.bodies[w.pieces.last().unwrap().body]; println!("dump {} {:?} {:?} {:?} {:?}", i, b.translation(), b.rotation(), pb.translation(), pb.rotation()); }
         if i % every == 0 && w.time >= from {
             let r = &w.robots[0];
             let b = &w.physics.bodies[r.body];

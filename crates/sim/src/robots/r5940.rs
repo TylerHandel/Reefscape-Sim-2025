@@ -519,6 +519,13 @@ pub fn build() -> Build {
         // (what an ALGAE pulled in between them seats against on the frame isn't modeled: a plate there
         // caught a CORAL swung out to score. To recheck with the compliant ALGAE)
     }
+    // (every part's contacts worked out afresh each step: Rapier 0.36 otherwise keeps a pair's
+    // contact points while the two have moved less than 5 cm against each other since it last
+    // looked ("contact recycling"), and a CORAL sliding in along the end effector's 1 cm side
+    // guides, the robot spinning round to score, went 4 cm into one on points that stale and was
+    // squeezed out sideways past its sensor. Pairs whose contacts a hook sees are never recycled;
+    // the rollers' hook leaves these as they are)
+    for p in parts.iter_mut() { p.1 = p.1.clone().active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS); }
     let zones = vec![
         Zone { on: Parent::Link(3), center: Vector::new(HELD[0], HELD[1] + 0.03, 0.0), half: Vector::new(0.04, 0.08, 0.04), ends: false },
         // (high enough to see one wedged nose down in the end effector's mouth)
