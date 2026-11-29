@@ -16,7 +16,7 @@ use crate::drive::{DriveCfg, Drivetrain, SwerveDrive};
 
 use crate::field::{group, Alliance, IN};
 use crate::pieces::Kind;
-use crate::rollers::{Roller, Rollers};
+use crate::rollers::{Grip, Load, Motor, Roller, Rollers};
 
 /// bumper thickness (frame to outside) and height off the carpet
 pub const BUMPER_T: f32 = 3.25 * IN;
@@ -128,7 +128,8 @@ pub struct Io<'a> {
     pub cmd: Command,
     pub dt: f32,
     pub joints: &'a mut Vec<Joint>,
-    /// each roller group's surface speed (m/s), set by the code
+    /// each roller group's surface speed (m/s), set by the code (for a motor-driven group, the
+    /// volts that would give it unloaded, unless its volts are set)
     pub speeds: &'a mut Vec<(&'static str, f32)>,
     /// each zone's pieces now: (kind, piece index)
     pub seen: &'a [Vec<(Kind, usize)>],
@@ -137,8 +138,19 @@ pub struct Io<'a> {
     pub near_station: bool,
     /// how far its bumpers are from the nearest face of its REEF (m)
     pub reef_gap: f32,
+    /// the volts each motor-driven roller group is set to, by the code
+    pub volts: &'a mut Vec<(&'static str, f32)>,
+    /// its roller groups' motors, as of the last step (`Roller::motor`)
+    pub motors: &'a [Motor],
 }
 impl Io<'_> {
+    /// a motor-driven roller group's volts (-12 to 12: as a motor controller's voltage request)
+    pub fn volts(&mut self, group: &'static str, v: f32) {
+        if let Some(s) = self.volts.iter_mut().find(|(g, _)| *g == group) { s.1 = v; } else { self.volts.push((group, v)); }
+    }
+    /// what a motor-driven roller group's motor reports (its speed, how far it's slowed, its
+    /// currents), as of the last step: None for a group without a motor
+    pub fn load(&self, group: &str) -> Option<Load> { self.motors.iter().find(|m| m.group == group).map(|m| m.load()) }
     pub fn joint(&mut self, name: &str) -> &mut Joint { self.joints.iter_mut().find(|j| j.name == name).unwrap_or_else(|| panic!("no joint {name}")) }
     pub fn q(&self, name: &str) -> f32 { self.joints.iter().find(|j| j.name == name).map(|j| j.q).unwrap_or(0.0) }
     pub fn go(&mut self, name: &str, target: f32) { self.joint(name).target = target; }
@@ -209,6 +221,9 @@ pub struct Robot {
     pub zones: Vec<Zone>,
     pub seen: Vec<Vec<(Kind, usize)>>,
     pub speeds: Vec<(&'static str, f32)>,
+    pub volts: Vec<(&'static str, f32)>,
+    /// its roller groups' motors (the groups whose rollers say what turns them)
+    pub motors: Vec<Motor>,
     pub brain: Box<dyn Brain>,
     pub cmd: Command,
     pub enabled: bool,
@@ -275,6 +290,7 @@ impl Robot {
         }
         let mech_g = InteractionGroups::new(group::MECH, group::PIECE | group::CORAL | group::CAGE | group::REEF, InteractionTestMode::And);
         let mut rollers_v = Vec::new();
+        let mut motors: Vec<Motor> = Vec::new();
         let mut link_colliders = vec![Vec::new(); links.len()];
         let mut wheel_bodies = Vec::new();
         for (on, cb, roller) in b.parts {
@@ -329,6 +345,11 @@ impl Robot {
             if let Some((g, r)) = roller {
                 rollers.set(h, r);
                 rollers_v.push(RollerPart { collider: h, group: g });
+                // (a roller its robot says the motor of: its group's motor, shared)
+                if let Some(d) = r.drive {
+                    let m = match motors.iter_mut().position(|m| m.group == g) { Some(i) => &mut motors[i], None => { motors.push(Motor::new(g, d)); motors.last_mut().unwrap() } };
+                    m.members.push((h, d.ratio, r.radius));
+                }
             }
         }
         let dt = Drivetrain::new(&b.drive, b.mass as f64, (hl.hypot(hw)) as f64);
@@ -336,7 +357,7 @@ impl Robot {
         let n = b.zones.len();
         Robot {
             team: b.team, name: b.name, alliance, body, half_l: hl, half_w: hw, swerve, max_speed: b.max_speed, max_omega: b.max_omega,
-            joints, links, rollers: rollers_v, zones: b.zones, seen: vec![Vec::new(); n], speeds: Vec::new(), brain: b.brain,
+            joints, links, rollers: rollers_v, zones: b.zones, seen: vec![Vec::new(); n], speeds: Vec::new(), volts: Vec::new(), motors, brain: b.brain,
             cmd: Command::default(), enabled: false, near_station: false, reef_gap: 9.0, crush: 0.0, squeeze: 0.0, held: Vec::new(), link_colliders, chassis_colliders, wheel_bodies, wheels,
         }
     }
@@ -435,6 +456,45 @@ impl Robot {
         if crush { for j in &mut self.joints { j.q = j.prev; j.v = 0.0; } }
     }
 
+    /// After the world's step: what each motor's rollers are touching, how hard each touch can grip
+    /// and how fast the piece there moves along the roller (for the motor's next step): a piece's
+    /// contacts (their normal impulses over the step, times the friction), an ALGAE's patches
+    /// (their friction's caps, algae.rs)
+    pub fn grips(&mut self, physics: &PhysicsWorld, rollers: &Rollers, soft: &crate::algae::Soft) {
+        let dt = physics.integration_parameters.dt;
+        for m in &mut self.motors {
+            m.grips.clear();
+            for &(c, _, _) in &m.members {
+                let (Some(r), Some(col)) = (rollers.get(c), physics.colliders.get(c)) else { continue };
+                let Some(rb) = col.parent() else { continue };
+                let rbody = &physics.bodies[rb];
+                for pair in physics.narrow_phase.contact_pairs_with(c) {
+                    if !pair.has_any_active_contact() { continue }
+                    let first = pair.collider1 == c;
+                    let other = if first { pair.collider2 } else { pair.collider1 };
+                    let Some(oc) = physics.colliders.get(other) else { continue };
+                    if oc.user_data == crate::algae::SHELL { continue }
+                    let Some(ob) = oc.parent() else { continue };
+                    let obody = &physics.bodies[ob];
+                    let mu = CoefficientCombineRule::combine(r.grip, oc.friction(), CoefficientCombineRule::Max, oc.friction_combine_rule());
+                    for man in pair.manifolds() {
+                        for pt in &man.points {
+                            if pt.data.impulse <= 0.0 { continue }
+                            let p = if first { col.position() * pt.local_p1 } else { oc.position() * pt.local_p2 };
+                            let u = r.dir(col, p);
+                            if u.length_squared() < 0.5 { continue }
+                            let v = (obody.velocity_at_point(p) - rbody.velocity_at_point(p)).dot(u);
+                            let cap = mu * pt.data.impulse / dt;
+                            // (a rigid touch sticks hard: saturated at 5 mm/s of slip)
+                            m.grips.push(Grip { collider: c, cap, v, stiff: cap / 0.005 });
+                        }
+                    }
+                }
+                for g in soft.grips(physics, rollers, c) { m.grips.push(g); }
+            }
+        }
+    }
+
     /// Each link's pose for the chassis at `chassis` (world)
     pub fn link_poses(&self, chassis: Pose) -> Vec<Pose> {
         let mut out: Vec<Pose> = Vec::with_capacity(self.joints.len());
@@ -450,8 +510,19 @@ impl Robot {
     pub fn pre_step(&mut self, physics: &mut PhysicsWorld, rollers: &Rollers, dt: f32) {
         // the code
         {
-            let mut io = Io { cmd: self.cmd, dt, joints: &mut self.joints, speeds: &mut self.speeds, seen: &self.seen, enabled: self.enabled, near_station: self.near_station, reef_gap: self.reef_gap };
+            let mut io = Io { cmd: self.cmd, dt, joints: &mut self.joints, speeds: &mut self.speeds, seen: &self.seen, enabled: self.enabled, near_station: self.near_station, reef_gap: self.reef_gap, volts: &mut self.volts, motors: &self.motors };
             self.brain.update(&mut io);
+        }
+        // the motors: each at the volts its group's set to (or that give the speed asked of it
+        // unloaded), turning against what its rollers touched last step (off when disabled)
+        for m in &mut self.motors {
+            let v = if !self.enabled { 0.0 } else if let Some(&(_, v)) = self.volts.iter().find(|(g, _)| *g == m.group) { v } else {
+                let s = self.speeds.iter().find(|(g, _)| *g == m.group).map(|(_, s)| *s).unwrap_or(0.0);
+                let (_, ratio, r) = m.members[0];
+                let free = m.free_at(crate::rollers::BATTERY) / ratio * r;
+                if free.abs() > 1e-6 { crate::rollers::BATTERY * s / free } else { 0.0 }
+            };
+            m.step(v, dt);
         }
         for j in &mut self.joints { j.step(dt); }
         // the drive: the swerve pushes on the chassis
@@ -482,7 +553,8 @@ impl Robot {
         }
         // the rollers' surfaces as the code has them running (m/s)
         for r in &self.rollers {
-            let sp = self.speeds.iter().find(|(g, _)| *g == r.group).map(|(_, s)| *s).unwrap_or(0.0);
+            let motor = self.motors.iter().find_map(|m| m.members.iter().find(|x| x.0 == r.collider).map(|x| m.w / x.1 * x.2));
+            let sp = motor.unwrap_or_else(|| self.speeds.iter().find(|(g, _)| *g == r.group).map(|(_, s)| *s).unwrap_or(0.0));
             rollers.speed(r.collider, sp);
         }
     }

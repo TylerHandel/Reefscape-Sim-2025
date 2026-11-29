@@ -136,10 +136,12 @@ pub struct Patch {
 /// How the surface pressing the ball curves there: its two principal radii (INFINITY flat) with the
 /// most a patch can be across each way, and the first way (unit, world; the second is square to it)
 #[derive(Debug, Clone, Copy)]
-struct Curve { rho: [f32; 2], cap: [f32; 2], dir: Vector, ring: f32 }
+struct Curve { rho: [f32; 2], cap: [f32; 2], dir: Vector, ring: f32,
+    /// an edge's two faces (their outward normals, world), which bound how far round it the skin wraps
+    faces: Option<[Vector; 2]> }
 
 impl Curve {
-    fn flat(n: Vector) -> Self { Curve { ring: 0.0, rho: [f32::INFINITY; 2], cap: [f32::INFINITY; 2], dir: n.any_orthonormal_vector() } }
+    fn flat(n: Vector) -> Self { Curve { faces: None, ring: 0.0, rho: [f32::INFINITY; 2], cap: [f32::INFINITY; 2], dir: n.any_orthonormal_vector() } }
     /// the patch's half-widths and area with the ball's surface pushed in d
     fn patch(&self, d: f32) -> ([f32; 2], f32) {
         // (a share of a rim the skin spans, as over a CORAL's open end: once it's down on the rim
@@ -182,14 +184,16 @@ fn curve(col: &Collider, p: Vector, n: Vector) -> Curve {
         let along = rot * Vector::Y;
         if lp.y.abs() < h - 0.002 {
             let round = (along.cross(n)).normalize_or(n.any_orthonormal_vector());
-            Curve { ring: 0.0, rho: [r, f32::INFINITY], cap: [r, h], dir: round }
+            Curve { faces: None, ring: 0.0, rho: [r, f32::INFINITY], cap: [r, h], dir: round }
         } else if radial < r - 0.003 {
-            Curve { ring: 0.0, rho: [f32::INFINITY; 2], cap: [r, r], dir: n.any_orthonormal_vector() }
+            Curve { faces: None, ring: 0.0, rho: [f32::INFINITY; 2], cap: [r, r], dir: n.any_orthonormal_vector() }
         } else {
             // (across the rim, a rounded edge; along it, the cylinder's round)
             let round = (along.cross(n)).normalize_or(n.any_orthonormal_vector());
             let across = round.cross(n).normalize_or(n.any_orthonormal_vector());
-            Curve { ring: 0.0, rho: [0.004, r], cap: [0.004, r], dir: across }
+            // (its end face, and its side there)
+            let radial = rot * Vector::new(lp.x, 0.0, lp.z).normalize_or(Vector::X);
+            Curve { faces: Some([along * lp.y.signum(), radial]), ring: 0.0, rho: [0.004, r], cap: [0.004, r], dir: across }
         }
     };
     // a box: a face (flat, as wide as the face), or an edge (a sharp round along it)
@@ -201,16 +205,20 @@ fn curve(col: &Collider, p: Vector, n: Vector) -> Curve {
         for i in 0..3 { if a[i] > a[big] { big = i } if a[i] < a[small] { small = i } }
         if a[big] > 0.97 {
             let (i, j) = ((big + 1) % 3, (big + 2) % 3);
-            Curve { ring: 0.0, rho: [f32::INFINITY; 2], cap: [e[i] + border, e[j] + border], dir: axes[i] }
+            Curve { faces: None, ring: 0.0, rho: [f32::INFINITY; 2], cap: [e[i] + border, e[j] + border], dir: axes[i] }
         } else {
             let round = border.max(0.003);
             let along = axes[small];
             let across = along.cross(n).normalize_or(n.any_orthonormal_vector());
-            Curve { ring: 0.0, rho: [round, f32::INFINITY], cap: [round, e[small] + border], dir: across }
+            // (the two faces either side of it, outward)
+            let (i, j) = ((small + 1) % 3, (small + 2) % 3);
+            let lnv = [ln.x, ln.y, ln.z];
+            let faces = [axes[i] * -lnv[i].signum(), axes[j] * -lnv[j].signum()];
+            Curve { faces: Some(faces), ring: 0.0, rho: [round, f32::INFINITY], cap: [round, e[small] + border], dir: across }
         }
     };
     if let Some(b) = shape.as_ball() {
-        return Curve { ring: 0.0, rho: [b.radius; 2], cap: [b.radius; 2], dir: n.any_orthonormal_vector() };
+        return Curve { faces: None, ring: 0.0, rho: [b.radius; 2], cap: [b.radius; 2], dir: n.any_orthonormal_vector() };
     }
     if let Some(c) = shape.as_capsule() {
         let (a, b) = (c.segment.a, c.segment.b);
@@ -219,9 +227,9 @@ fn curve(col: &Collider, p: Vector, n: Vector) -> Curve {
         if (0.0..=1.0).contains(&t) {
             let along = rot * ab.normalize_or(Vector::Y);
             let round = along.cross(n).normalize_or(n.any_orthonormal_vector());
-            return Curve { ring: 0.0, rho: [c.radius, f32::INFINITY], cap: [c.radius, f32::INFINITY], dir: round };
+            return Curve { faces: None, ring: 0.0, rho: [c.radius, f32::INFINITY], cap: [c.radius, f32::INFINITY], dir: round };
         }
-        return Curve { ring: 0.0, rho: [c.radius; 2], cap: [c.radius; 2], dir: n.any_orthonormal_vector() };
+        return Curve { faces: None, ring: 0.0, rho: [c.radius; 2], cap: [c.radius; 2], dir: n.any_orthonormal_vector() };
     }
     if let Some(c) = shape.as_cylinder() { return cylinder(c.half_height, c.radius); }
     if let Some(c) = shape.as_round_cylinder() {
@@ -230,8 +238,72 @@ fn curve(col: &Collider, p: Vector, n: Vector) -> Curve {
     }
     if let Some(c) = shape.as_cuboid() { return cuboid(c.half_extents, 0.0); }
     if let Some(c) = shape.as_round_cuboid() { return cuboid(c.inner_shape.half_extents, c.border_radius); }
-    // (anything else, a hull or a mesh, as flat: the REEF's base, a robot's ramped floor)
+    // a hull (a robot's plate, gusset or ramp, the REEF's base): on a face, flat and no wider than
+    // the face; off its faces, on an edge between the two it's most nearly between, as a box's edge
+    if let Some(h) = shape.as_convex_polyhedron() {
+        let (pts, faces, adj) = (h.points(), h.faces(), h.vertices_adj_to_face());
+        let out = -ln;
+        let mut order: Vec<usize> = (0..faces.len()).collect();
+        order.sort_by(|&a, &b| faces[b].normal.dot(out).total_cmp(&faces[a].normal.dot(out)));
+        let verts = |i: usize| -> Vec<Vector> { let f = &faces[i]; (0..f.num_vertices_or_edges).map(|k| pts[adj[(f.first_vertex_or_edge + k) as usize] as usize]).collect() };
+        let Some(&f0) = order.first() else { return Curve::flat(n) };
+        if faces[f0].normal.dot(out) > 0.97 || order.len() < 2 {
+            // (the face's extent either way across it, about the patch)
+            let fv = verts(f0);
+            let fnrm = faces[f0].normal;
+            let far = fv.iter().copied().max_by(|a, b| (*a - fv[0]).length_squared().total_cmp(&(*b - fv[0]).length_squared())).unwrap_or(fv[0]);
+            let u = ((far - fv[0]) - fnrm * (far - fv[0]).dot(fnrm)).normalize_or(fnrm.any_orthonormal_vector());
+            let v = fnrm.cross(u);
+            let half = |a: Vector| { let (lo, hi) = fv.iter().fold((f32::MAX, f32::MIN), |(lo, hi), q| (lo.min((*q - lp).dot(a)), hi.max((*q - lp).dot(a)))); (hi - lo) / 2.0 };
+            return Curve { faces: None, ring: 0.0, rho: [f32::INFINITY; 2], cap: [half(u), half(v)], dir: rot * u };
+        }
+        let f1 = order[1];
+        let (n0, n1) = (faces[f0].normal, faces[f1].normal);
+        let along = n0.cross(n1).normalize_or(n0.any_orthonormal_vector());
+        // (the edge's length: the two faces' shared corners along it)
+        let (v0, v1) = (verts(f0), verts(f1));
+        let shared: Vec<Vector> = v0.iter().copied().filter(|a| v1.iter().any(|b| (*a - *b).length_squared() < 1e-10)).collect();
+        let len = if shared.len() >= 2 { shared.iter().fold((f32::MAX, f32::MIN), |(lo, hi), q| (lo.min(q.dot(along)), hi.max(q.dot(along)))) } else { (0.0, f32::INFINITY) };
+        let round = 0.003;
+        let across = (rot * along).cross(n).normalize_or(n.any_orthonormal_vector());
+        return Curve { faces: Some([rot * n0, rot * n1]), ring: 0.0, rho: [round, f32::INFINITY], cap: [round, (len.1 - len.0) / 2.0], dir: across };
+    }
+    // (anything else, a mesh, as flat)
     Curve::flat(n)
+}
+
+/// How far round what presses it the skin wraps, and what that does to its friction.
+///
+/// The skin lies on the part as far round as the part's inside the ball's sphere (as the force law
+/// has it, Curve::patch: on a part narrower than its dent, the part's whole width, out to its sides,
+/// 90 degrees round, and no further: past that it leaves for the tent back to the sphere), and on an
+/// edge no further round than its two faces. The air and the skin's tension press it on evenly all
+/// along that arc, each bit along its own normal: so the patch's force (the force law's, along the
+/// patch's normal) is the sum of their normals' components, sin(hi) - sin(lo) of the arc's
+/// (hi - lo) of contact. Friction, each bit's own (mu times what presses it there), acts in each
+/// bit's own tangent plane: round the part, the bits' friction (all slipping the same way round, as
+/// on a turning roller) sums to mu times the patch's force along the round's middle, their radial
+/// parts cancelling either side, the same as one flat patch's; but along the part (all their tangent
+/// planes share that way) to mu times all of what presses the skin on, (hi - lo) / (sin hi - sin lo)
+/// times the patch's: the wrapped skin grips a part harder along it than a flat would.
+/// The part's axis, and that factor; None on a flat, a ball, or a part the skin's only on the front of.
+fn wrap(t: &Touch, c: Vector) -> Option<(Vector, f32)> {
+    let cv = &t.curve;
+    let rho = cv.rho[0];
+    if t.other_ball.is_some() || cv.ring > 0.0 || !rho.is_finite() || (cv.rho[1].is_finite() && cv.faces.is_none()) { return None }
+    // (the part's axis (an edge's rounding's) through the patch, and how far round from the patch's
+    // middle it's inside the sphere)
+    let axis = t.p + t.n * rho;
+    let dd = (axis - c).length();
+    let cs = ((dd * dd + rho * rho - ALGAE_R * ALGAE_R) / (2.0 * dd * rho).max(1e-9)).clamp(-1.0, 1.0);
+    let theta = cs.acos().min(std::f32::consts::FRAC_PI_2);
+    let (mut lo, mut hi) = (-theta, theta);
+    // (round the part from the patch's middle: its outward normal turned toward `dir` by phi)
+    let ang = |v: Vector| v.dot(cv.dir).atan2(v.dot(-t.n));
+    if let Some(f) = cv.faces { let (a, b) = (ang(f[0]), ang(f[1])); lo = lo.max(a.min(b)); hi = hi.min(a.max(b)); }
+    if hi - lo < 1e-3 { return None }
+    let factor = (hi - lo) / (hi.sin() - lo.sin()).max(1e-3);
+    Some((t.n.cross(cv.dir).normalize_or(cv.dir.any_orthonormal_vector()), factor.min(std::f32::consts::FRAC_PI_2)))
 }
 
 /// If `col` is a CORAL's outside and the ball (centered at c) is down on one of its ends (n, from
@@ -281,7 +353,9 @@ struct Touch {
 /// its air
 #[derive(Default)]
 pub struct Soft {
-    joints: BTreeMap<(u64, u64), [ImpulseJointHandle; 3]>,
+    joints: BTreeMap<(u64, u64), Vec<ImpulseJointHandle>>,
+    /// each roller piece of each patch last step: the ball, the roller, where, its friction's cap
+    grips: Vec<(RigidBodyHandle, ColliderHandle, Vector, f32)>,
     /// the depth each was last written at
     written: BTreeMap<(u64, u64), f32>,
     patches: BTreeMap<u64, Vec<Patch>>,
@@ -301,6 +375,21 @@ impl Soft {
     pub fn patches(&self, ball: RigidBodyHandle) -> &[Patch] { self.patches.get(&key_b(ball)).map(|v| v.as_slice()).unwrap_or(&[]) }
     /// ball's air's gauge pressure (Pa), as of the last step
     pub fn pressure(&self, ball: RigidBodyHandle) -> f32 { self.pressures.get(&key_b(ball)).copied().unwrap_or(P0) }
+
+    /// What the ball's patches on a roller grip it with, as of the last step (for its motor,
+    /// rollers.rs): each piece of each patch's friction's cap, and how fast the ball's surface there
+    /// moves along the roller's (relative to the roller)
+    pub fn grips(&self, physics: &PhysicsWorld, rollers: &Rollers, roller: ColliderHandle) -> Vec<crate::rollers::Grip> {
+        let (Some(r), Some(col)) = (rollers.get(roller), physics.colliders.get(roller)) else { return Vec::new() };
+        let Some(rb) = col.parent() else { return Vec::new() };
+        self.grips.iter().filter(|g| g.1 == roller).filter_map(|&(b, _, q, cap)| {
+            let ball = physics.bodies.get(b)?;
+            let u = r.dir(col, q);
+            if u.length_squared() < 0.5 { return None }
+            let v = (ball.velocity_at_point(q) - physics.bodies[rb].velocity_at_point(q)).dot(u);
+            Some(crate::rollers::Grip { collider: roller, cap, v, stiff: STICK })
+        }).collect()
+    }
 
     /// Before the world's step: each ball's contacts found where everything is now, and the joints
     /// that are those contacts for this step set (made, changed, or taken away)
@@ -353,7 +442,7 @@ impl Soft {
                         w += wi; nn += ni * wi; q += qi * wi; d += di * wi; share += si; along += li;
                     }
                     let nn = nn.normalize_or(n);
-                    touches.push(Touch { ball: bi, other: c, other_body: ob, other_ball: None, p: q / w, n: nn, d: d / w, curve: Curve { rho: [RIM_ROUND, f32::INFINITY], cap: [RIM_ROUND, along], dir: nn.any_orthonormal_vector(), ring: share } });
+                    touches.push(Touch { ball: bi, other: c, other_body: ob, other_ball: None, p: q / w, n: nn, d: d / w, curve: Curve { rho: [RIM_ROUND, f32::INFINITY], cap: [RIM_ROUND, along], dir: nn.any_orthonormal_vector(), ring: share, faces: None } });
                     continue;
                 }
                 touches.push(Touch { ball: bi, other: c, other_body: ob, other_ball: None, p: k.point2, n, d: -k.dist, curve: curve(col, k.point2, n) });
@@ -370,16 +459,14 @@ impl Soft {
         // each patch's force and slope, and the joint that's it
         let mut patches: BTreeMap<u64, Vec<Patch>> = BTreeMap::new();
         let mut used: Vec<(u64, u64)> = Vec::new();
+        let mut grips: Vec<(RigidBodyHandle, ColliderHandle, Vector, f32)> = Vec::new();
         for t in &touches {
             let (b, _) = live[t.ball];
-            // the relative motion there, and the surface's own (a roller's)
+            // the relative motion there
             let bb = &physics.bodies[b];
             let ob = &physics.bodies[t.other_body];
             let v_rel = bb.velocity_at_point(t.p) - ob.velocity_at_point(t.p);
-            let v_surf = rollers.get(t.other).map(|r| r.surface(&physics.colliders[t.other], t.p)).unwrap_or(Vector::ZERO);
-            let v_surf = v_surf - t.n * v_surf.dot(t.n);
             let approach = v_rel.dot(t.n);
-            let slip = v_rel - t.n * approach - v_surf;
             // (the force with this patch pushed in d, the rest as they are)
             let force = |d: f32| -> f32 {
                 let (_, a) = t.curve.patch(d);
@@ -420,19 +507,27 @@ impl Soft {
             let mu = CoefficientCombineRule::combine(MU, oc.friction(), CoefficientCombineRule::Average, oc.friction_combine_rule());
             // the patch's three joints, each a spring or a motor along the line from an anchor 1 m
             // back in the other body to the patch on the ball (so it acts along that line however
-            // either turns this step): the normal's a spring at the force law, the surface's two
-            // ways are velocity motors capped at mu F, the first the way it slips (or a roller
-            // drives it)
+            // either turns this step): the normal's a spring at the force law, the surface's two ways
+            // are velocity motors capped at mu F (more along a part the skin wraps: wrap()), the first
+            // the way it slips (or a roller drives it)
             let key = (key_b(b), key_c(t.other));
+            let at2 = bb.position().inverse() * t.p;
+            let v_surf = rollers.get(t.other).map(|r| r.surface(oc, t.p)).unwrap_or(Vector::ZERO);
+            let v_surf = v_surf - t.n * v_surf.dot(t.n);
+            let slip = v_rel - t.n * approach - v_surf;
             let t1 = if slip.length() > 1e-3 { slip.normalize() } else if v_surf.length() > 1e-3 { v_surf.normalize() } else { t.n.any_orthonormal_vector() };
             let t1 = (t1 - t.n * t1.dot(t.n)).normalize_or(t.n.any_orthonormal_vector());
             let t2 = t.n.cross(t1).normalize();
-            let at2 = bb.position().inverse() * t.p;
+            // (the skin wrapped round a part grips it harder along the part than round it: wrap())
+            let along = wrap(t, bb.translation());
+            let cap = |u: Vector| mu * f * along.map(|(axis, a)| 1.0 / ((1.0 - u.dot(axis).powi(2)).max(0.0) + (u.dot(axis) / a).powi(2)).sqrt()).unwrap_or(1.0);
             let rows = [
                 (t.p + t.n * REACH, Motor::Spring(REACH + f / k, k, c)),
-                (t.p - t1 * REACH, Motor::Slide(v_surf.dot(t1), mu * f)),
-                (t.p - t2 * REACH, Motor::Slide(v_surf.dot(t2), mu * f)),
+                (t.p - t1 * REACH, Motor::Slide(v_surf.dot(t1), cap(t1))),
+                (t.p - t2 * REACH, Motor::Slide(v_surf.dot(t2), cap(t2))),
             ];
+            let mut mine = Vec::new();
+            if let Some(r) = rollers.get(t.other) { let u = r.dir(oc, t.p); if u.length_squared() > 0.5 { mine.push((b, t.other, t.p, cap((u - t.n * u.dot(t.n)).normalize_or(t1)))); } }
             let joints: Vec<GenericJoint> = rows.iter().map(|&(a, m)| {
                 let j = GenericJointBuilder::new(JointAxesMask::empty()).coupled_axes(JointAxesMask::LIN_AXES).contacts_enabled(true)
                     .local_anchor1(ob.position().inverse() * a).local_anchor2(at2).motor_model(JointAxis::LinX, MotorModel::ForceBased);
@@ -469,16 +564,18 @@ impl Soft {
             // (a patch carrying next to nothing gets no joints: drawn, but not worth solving)
             if f < 0.2 && !leaving { continue }
             used.push(key);
+            grips.extend(mine);
             // (a ball settled where it is keeps its joints as they were, untouched, so it can fall
             // asleep: rewriting a joint wakes its bodies)
             if settled && self.written.get(&key).is_some_and(|&d0| (d0 - t.d).abs() < 2e-4) && self.joints.contains_key(&key) { continue }
             self.written.insert(key, t.d);
-            match self.joints.get(&key) {
-                Some(hs) => { for (h, j) in hs.iter().zip(joints) { if let Some(x) = physics.impulse_joints.get_mut(*h, true) { x.data = j; } } }
-                None => {
-                    let hs: Vec<ImpulseJointHandle> = joints.into_iter().map(|j| physics.impulse_joints.insert(t.other_body, b, j, true)).collect();
-                    self.joints.insert(key, [hs[0], hs[1], hs[2]]);
-                }
+            // (as many joints as the wrap has pieces this step: the ones it had rewritten, the rest
+            // made or taken away)
+            let hs = self.joints.entry(key).or_default();
+            while hs.len() > joints.len() { if let Some(h) = hs.pop() { physics.impulse_joints.remove(h, true); } }
+            for (i, j) in joints.into_iter().enumerate() {
+                if i < hs.len() { if let Some(x) = physics.impulse_joints.get_mut(hs[i], true) { x.data = j; } }
+                else { hs.push(physics.impulse_joints.insert(t.other_body, b, j, true)); }
             }
         }
         // the contacts that have ended (for the balls looked at: a sleeping one's stay)
@@ -488,6 +585,9 @@ impl Soft {
             if let Some(hs) = self.joints.remove(&k) { for h in hs { physics.impulse_joints.remove(h, true); } }
             self.written.remove(&k);
         }
+        // (a sleeping ball's grips kept as they were)
+        self.grips.retain(|g| !looked.contains(&key_b(g.0)) && balls.contains(&g.0));
+        self.grips.extend(grips);
         for (k, v) in live.iter().map(|x| key_b(x.0)).zip(pres.iter()) { self.pressures.insert(k, *v); }
         for k in looked { self.patches.insert(k, patches.remove(&k).unwrap_or_default()); }
         // (and nothing kept of a ball that's gone)

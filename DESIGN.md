@@ -17,7 +17,19 @@ moved by code, the robot isn't modeled right yet.
 - **Every roller is modeled**: a roller is a collider whose surface moves (Rapier's contact hook
   sets the contact's tangent velocity to the roller's surface speed), so a piece is pulled in,
   pushed out or held only by friction and contact. Intakes, handoffs, indexers and end effectors
-  are chains of these.
+  are chains of these. A roller a robot gives a motor (`Roller::motor`: Kraken X60/X44, NEO, NEO
+  550, NEO Vortex, Falcon 500, Minion, from their datasheets, with its gearing, count and its
+  controller's stator and supply current limits) turns as that DC motor does: free speed at its
+  volts, slowing under what its rollers grip until it stalls, and its code reads its speed and
+  currents (`Io::load`), as a team's code detects a held piece by its roller slowing. A roller
+  without one runs at its set speed whatever the load.
+- **An ALGAE wraps what presses it**: on a roller, pipe or edge its skin lies round the part's
+  curve (as far as the part's inside the ball, to its sides, and no further than an edge's faces);
+  pressed on evenly all along that arc, its friction there sums, round the part, to the same as a
+  flat patch's (the two sides' radial pulls cancel, so a driven roller pulls a ball into a gap only
+  as its contact angle allows: mu over the cotangent of the angle off the pull), and along the
+  part to more (the arc over its chord): the wrapped skin grips a roller harder against sliding
+  along it. A thin plate or a hull's edge is as narrow as it is.
 - **Sensors** are what the teams' code reads (beam breaks, current spikes): a geometric check that a
   piece is in a zone, never a shortcut that moves it.
 - **Human players** add CORAL from their supply by dropping it into the CORAL STATION's chute; it

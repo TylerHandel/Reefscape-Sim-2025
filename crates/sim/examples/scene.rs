@@ -126,6 +126,10 @@ fn main() {
                     }
                 }
             }
+            // (LOAD=1: each motor-driven roller group's motor: volts, speed (rps), how far it's slowed, currents, the touches on its rollers)
+            if std::env::var("LOAD").is_ok() {
+                for m in &r.motors { let l = m.load(); println!("   motor {} {:.1} V {:.1} rps sag {:.2} stator {:.0} A supply {:.0} A torque {:.2} N m grips {} ({:.0} N)", m.group, m.volts, l.rps, l.sag, l.stator, l.supply, l.torque, m.grips.len(), m.grips.iter().map(|g| g.cap).sum::<f32>()); }
+            }
             if std::env::var("ALIGN").is_ok() {
                 let (vx, vz, om) = w.align(0, cam_right, true);
                 let f = *w.physics.bodies[r.body].rotation() * Vector::X;

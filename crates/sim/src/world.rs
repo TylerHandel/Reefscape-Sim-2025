@@ -167,6 +167,7 @@ impl World {
         self.soft.pre_step(&mut self.physics, &self.rollers, &balls);
         self.physics.step_with_events(&Hooks(&self.rollers), &());
         for r in &mut self.robots { r.stall(&self.physics, &self.pieces, &self.soft); }
+        for r in &mut self.robots { r.grips(&self.physics, &self.rollers, &self.soft); }
         for r in &mut self.robots { r.suction(&mut self.physics, &self.rollers, &self.pieces); }
         self.time += dt;
         self.judge();
