@@ -65,9 +65,10 @@ fn level_aim(l: u8) -> (f32, f32, f32) {
     let tip = -(HALF + crate::robot::BUMPER_T + 0.051);
     match l {
         4 => (180.0 * d, tip, reef::L4_TOP + 0.15 + 0.03),
-        // (the arm tipped up 45° off straight back, the bumpers on the face: the CORAL slants down
-        // toward the REEF, its lower end over the trough's lip, and runs out down into the trough)
-        1 => { let q = 135.0 * d; (q, held_at(q).0, 0.78) }
+        // (the arm tipped up 60° off straight back, the bumpers on the face: the CORAL slants 30° down
+        // toward the REEF and runs out into the trough. Steeper, it runs out onto the trough's lip
+        // and topples back off it, between the bumpers and the REEF)
+        1 => { let q = 120.0 * d; (q, held_at(q).0, 0.78) }
         _ => {
             // (as steep as lets its pivot, where it is, reach out over the tip: the CORAL's axis
             // through the tip, its lower end carried over the tip coming in, so the tip doesn't
@@ -125,6 +126,9 @@ impl Brain for Citrus {
             self.eject -= io.dt;
             // (lowering it onto the tip first, still held)
             ee_w = if self.eject > EJECT_T && places { -1.0 } else { 3.0 };
+            // (let go: once it's out of the end effector it's gone, not still held for the sensor's
+            // debounce, its wheel pulling it back in off the BRANCH or out of the trough)
+            if self.eject <= 0.0 && !io.has(Z_HELD, Kind::Coral) { self.coral = false; self.deb[0] = 0.0; }
         } else if self.clear > 0.0 {
             // (jammed: as their code does, everything runs backward a moment, spitting it back out
             // the intake to be taken again)
