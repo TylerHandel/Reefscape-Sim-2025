@@ -34,7 +34,7 @@ const WAND: f32 = 0.585;
 const TRAY: f32 = 0.153;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Pose1690 { Stow, Intake, Grab, Level(u8) }
+enum Pose1690 { Stow, Intake, Station, Grab, Level(u8) }
 
 pub struct Orbit { pose: Pose1690, level: u8, coral: bool, indexed: bool, deb: [f32; 2], vacuum: bool, grab: f32, gone: f32, release: f32, lower: f32 }
 
@@ -62,6 +62,10 @@ impl Orbit {
         match p {
             Pose1690::Stow => [1.4, 0.0, 0.0],
             Pose1690::Intake => [0.0, 0.0, 0.0],
+            // (at the station the intake stays up: folded up, its mouth faces up under the chute's
+            // opening, and run, it pulls one dropping out of the chute in end first, down onto the
+            // indexer, as off the carpet)
+            Pose1690::Station => [1.4, 0.0, 0.0],
             Pose1690::Grab => [1.4, grab.max(-DOWN), 0.0],
             Pose1690::Level(l) => { let (q, h) = level_aim(l); [1.4, h, q] }
         }
@@ -98,16 +102,16 @@ impl Brain for Orbit {
             self.grab += io.dt;
             if self.grab > 2.0 { self.pose = Pose1690::Stow; self.grab = 0.0; }
         } else if !self.coral && c.intake && !c.algae_mode {
-            self.pose = Pose1690::Intake;
+            self.pose = if io.near_station { Pose1690::Station } else { Pose1690::Intake };
             intake_w = 4.0;
             index_w = 3.0;
             self.vacuum = false;
         } else if !self.coral {
             self.vacuum = false;
-            index_w = if self.pose == Pose1690::Intake { 3.0 } else { 0.0 };
+            index_w = if matches!(self.pose, Pose1690::Intake | Pose1690::Station) { 3.0 } else { 0.0 };
         }
         if self.coral && self.pose == Pose1690::Grab { self.pose = Pose1690::Stow; }
-        if self.pose == Pose1690::Intake && !c.intake { self.pose = Pose1690::Stow; }
+        if matches!(self.pose, Pose1690::Intake | Pose1690::Station) && !c.intake { self.pose = Pose1690::Stow; }
         if !self.coral && self.release <= 0.0 && matches!(self.pose, Pose1690::Level(_)) {
             self.gone += io.dt;
             if self.gone > 0.3 && (io.reef_gap > 0.5 || self.gone > 4.0) { self.pose = Pose1690::Stow; }
@@ -135,6 +139,9 @@ impl Brain for Orbit {
     fn holding(&self) -> (bool, bool) { (self.coral, false) }
     fn level(&self) -> u8 { self.level }
     fn wants_coral(&self) -> bool { !self.coral && !self.indexed }
+    // (standing off the station as far as puts the folded-up intake's mouth under where one falls
+    // out of the chute: it comes out end first and drops nearly straight down)
+    fn station_gap(&self) -> f32 { 0.36 }
     fn standoff(&self) -> f32 {
         // (the CORAL stands off the cup's face as far as the wand reaches: the robot stands off the
         // face as far as puts it over the tip)
@@ -222,7 +229,7 @@ pub fn build() -> Build {
         // crooked CORAL's end to catch on)
         // (the first pair bigger and softer, so a CORAL's end pushes in between them)
         // (the first pair big and soft on long swings: a CORAL's end, even coming in crooked, is
-        // caught between them and pulled in by it, which straightens it.)
+        // caught between them and pulled in by it, which straightens it)
         for (x, r, k, t) in [(0.02f32, 0.036f32, 4000.0f32, 0.015f32)] {
             let c = Vector::new(x, cy, s * (CORAL_OR - 0.003 + r));
             parts.push((Parent::Chassis, ColliderBuilder::cylinder(0.045, r).translation(c), Some(("feed", roll(Vector::Y * s, c, r, k).press(Vector::Z * s).travel(t)))));
