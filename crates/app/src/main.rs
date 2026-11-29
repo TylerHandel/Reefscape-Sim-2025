@@ -84,4 +84,12 @@ pub fn step(mut sim: ResMut<Sim>, time: Res<Time>, mut acc: Local<f32>) {
         n += 1;
     }
     if n == 8 { *acc = 0.0; }
+    // (REEF_TRACE: your robot's state once a second, for checking the controls without a person)
+    if std::env::var_os("REEF_TRACE").is_some() && n > 0 && (sim.0.time % 1.0) < n as f32 * sim::world::DT {
+        let w = &sim.0;
+        if let Some(r) = w.robots.first() {
+            let p = w.physics.bodies[r.body].translation();
+            eprintln!("trace t {:.1} phase {:?} enabled {} at ({:.2},{:.2}) cmd ({:.2},{:.2},{:.2})", w.time, w.phase, r.enabled, p.x, p.z, r.cmd.vx, r.cmd.vz, r.cmd.omega);
+        }
+    }
 }

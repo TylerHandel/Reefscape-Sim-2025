@@ -428,7 +428,11 @@ fn rebuild(
 }
 
 fn foot_status(mut q: Query<&mut Text, With<FootStatus>>, pads: Query<&Name, With<Gamepad>>, upd: Res<UpdateStatus>) {
-    let pad = pads.iter().next().map(|n| format!("Controller connected: {n}")).unwrap_or_else(|| "Press any button on your Xbox controller to connect it (keyboard works too)".into());
+    // (every controller Windows reports: one Xbox controller can show up as more than one device)
+    let names: Vec<String> = pads.iter().map(|n| n.to_string()).collect();
+    let pad = if names.is_empty() { "Press any button on your Xbox controller to connect it (keyboard works too)".into() }
+        else if names.len() == 1 { format!("Controller connected: {}", names[0]) }
+        else { format!("{} controllers connected: {}", names.len(), names.join(", ")) };
     let u = upd.text();
     let s = if u.is_empty() { pad } else { format!("{pad} · {u}") };
     for mut t in &mut q { if t.0 != s { t.0 = s.clone(); } }
