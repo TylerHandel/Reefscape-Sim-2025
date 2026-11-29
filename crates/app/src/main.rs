@@ -3,6 +3,7 @@
 mod cam;
 mod controls;
 mod hud;
+mod look;
 mod shot;
 mod view;
 
@@ -51,6 +52,7 @@ fn main() {
     .init_resource::<Switch>()
     .insert_resource(ClearColor(Color::srgb(0.05, 0.05, 0.07)))
     .add_plugins((view::ViewPlugin, cam::CamPlugin, controls::ControlsPlugin, hud::HudPlugin, shot::ShotPlugin))
+    .add_plugins(look::LookPlugin)
     .add_systems(Update, (switch, step).chain());
     app.run();
 }
