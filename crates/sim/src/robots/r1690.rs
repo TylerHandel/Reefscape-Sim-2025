@@ -241,8 +241,8 @@ pub fn build() -> Build {
     let cup = Vector::new(0.0, -WAND + 0.01, 0.0);
     parts.push((Parent::Link(3), ColliderBuilder::cylinder(0.01, 0.033).translation(cup), Some(("cup", Roller::belt(Vector::X, 0.0, 0.0).suction().grip(1.2)))));
     let zones = vec![
-        Zone { on: Parent::Link(3), center: Vector::new(0.0, -WAND - CORAL_OR, 0.0), half: Vector::new(0.06, 0.04, 0.06) },
-        Zone { on: Parent::Chassis, center: Vector::new(0.0, TRAY + CORAL_OR, 0.0), half: Vector::new(0.05, 0.05, 0.05) },
+        Zone { on: Parent::Link(3), center: Vector::new(0.0, -WAND - CORAL_OR, 0.0), half: Vector::new(0.06, 0.04, 0.06), ends: false },
+        Zone { on: Parent::Chassis, center: Vector::new(0.0, TRAY + CORAL_OR, 0.0), half: Vector::new(0.05, 0.05, 0.05), ends: false },
     ];
     Build {
         team: "1690",

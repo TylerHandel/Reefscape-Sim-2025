@@ -290,10 +290,10 @@ pub fn build() -> Build {
         parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.15, r).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("algae", Roller::about(-Vector::Z, c, r, 0.0, 900.0).press(Vector::new(0.5, 0.87, 0.0)).travel(0.09)))));
     }
     let zones = vec![
-        Zone { on: Parent::Link(2), center: Vector::new(CORAL_AT, 0.0, 0.0), half: Vector::new(0.08, 0.04, 0.04) },
-        Zone { on: Parent::Link(2), center: Vector::new(0.42, 0.0, 0.0), half: Vector::new(0.1, 0.07, 0.08) },
+        Zone { on: Parent::Link(2), center: Vector::new(CORAL_AT, 0.0, 0.0), half: Vector::new(0.08, 0.04, 0.04), ends: false },
+        Zone { on: Parent::Link(2), center: Vector::new(0.42, 0.0, 0.0), half: Vector::new(0.1, 0.07, 0.08), ends: false },
         // (an ALGAE seated between the rollers, not just touching them)
-        Zone { on: Parent::Link(2), center: Vector::new(ALGAE_AT[0], ALGAE_AT[1], 0.0), half: Vector::new(0.06, 0.05, 0.08) },
+        Zone { on: Parent::Link(2), center: Vector::new(ALGAE_AT[0], ALGAE_AT[1], 0.0), half: Vector::new(0.06, 0.05, 0.08), ends: false },
     ];
     Build {
         team: "2910",

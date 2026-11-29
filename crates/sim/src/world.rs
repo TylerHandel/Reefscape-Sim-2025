@@ -123,8 +123,12 @@ impl World {
                 let mut seen = Vec::new();
                 for (pi, p) in self.pieces.iter().enumerate() {
                     let b = &self.physics.bodies[p.body];
-                    let l = inv * b.translation() - z.center;
-                    if l.x.abs() <= z.half.x && l.y.abs() <= z.half.y && l.z.abs() <= z.half.z { seen.push((p.kind, pi)); }
+                    let inside = |q: Vector| { let l = inv * q - z.center; l.x.abs() <= z.half.x && l.y.abs() <= z.half.y && l.z.abs() <= z.half.z };
+                    let ends = z.ends && p.kind == Kind::Coral && {
+                        let a = *b.rotation() * Vector::X * (crate::pieces::CORAL_LEN / 2.0 - 0.02);
+                        inside(b.translation() + a) || inside(b.translation() - a)
+                    };
+                    if inside(b.translation()) || ends { seen.push((p.kind, pi)); }
                 }
                 r.seen[zi] = seen;
             }

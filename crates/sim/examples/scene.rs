@@ -58,6 +58,13 @@ fn main() {
                 }
             }
             let ax = r.link_poses(r.pose(&w.physics))[wli].rotation.inverse() * (*w.physics.bodies[w.pieces.last().unwrap().body].rotation() * Vector::X);
+            if std::env::var("RF").is_ok() {
+                // (the last piece in the robot's frame, compactly)
+                let rp = r.pose(&w.physics);
+                let pb = &w.physics.bodies[w.pieces.last().unwrap().body];
+                let (q, a) = (rp.inverse() * pb.translation(), rp.rotation.inverse() * (*pb.rotation() * Vector::X));
+                println!("rf t {:.1} zones {:?} piece ({:.2},{:.2},{:.2}) axis ({:.2},{:.2},{:.2}) at ({:.2},{:.2})", w.time, r.seen.iter().map(|z| z.len()).collect::<Vec<_>>(), q.x, q.y, q.z, a.x, a.y, a.z, p.x, p.z);
+            }
             println!("   last piece ({:.2},{:.2},{:.2}) wrist-local ({:.2},{:.2},{:.2}) axis ({:.2},{:.2},{:.2})", lp.x, lp.y, lp.z, lw.x, lw.y, lw.z, ax.x, ax.y, ax.z);
             if scene.starts_with("score") {
                 let (_, _, _, br) = w.field.reef(r.alliance);

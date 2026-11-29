@@ -90,7 +90,11 @@ pub struct RollerPart { pub collider: ColliderHandle, pub group: &'static str }
 
 /// A sensor: a box (half-extents) on a link (or the chassis), its middle in that link's frame
 #[derive(Debug, Clone, Copy)]
-pub struct Zone { pub on: Parent, pub center: Vector, pub half: Vector }
+pub struct Zone {
+    pub on: Parent, pub center: Vector, pub half: Vector,
+    /// whether a CORAL's ends count too, not only its middle (a sensor that sees one lying across)
+    pub ends: bool,
+}
 
 /// What the driver (or an auto) asks for this step
 #[derive(Debug, Clone, Copy, Default)]
