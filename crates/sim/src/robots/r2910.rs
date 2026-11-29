@@ -208,6 +208,11 @@ const Z_FRONT: usize = 1;
 const Z_FL: usize = 2;
 const Z_FR: usize = 3;
 const Z_ALGAE: usize = 4;
+/// (and, for the REEF's ALGAE, where one would be a level up or down: their code knows which level a
+/// face's ALGAE is at from its tag; here, by seeing it there)
+const Z_ALGAE_HELD: usize = 5;
+const Z_ALGAE_UP: usize = 6;
+const Z_ALGAE_DOWN: usize = 7;
 
 impl Brain for Spectre {
     fn update(&mut self, io: &mut Io) {
@@ -217,7 +222,8 @@ impl Brain for Spectre {
         // (their hasStraightCoral: either sensor)
         let straight = back || front;
         if back { self.coral = true; self.lost = 0.0; } else if straight { self.lost = 0.0; } else { self.lost += io.dt; if self.lost > 0.25 { self.coral = false; } }
-        self.algae = debounce(io.has(Z_ALGAE, Kind::Algae), self.algae, &mut self.deb, io.dt);
+        let algae_seen = io.has(if self.algae { Z_ALGAE_HELD } else { Z_ALGAE }, Kind::Algae);
+        self.algae = debounce(algae_seen, self.algae, &mut self.deb, io.dt);
         if let Some(l) = c.level {
             self.level = l;
             if self.algae {
@@ -233,12 +239,16 @@ impl Brain for Spectre {
         // swinging the arm out while the robot's still turning to it)
         if self.raise && self.coral && (io.reef_gap < 0.7 || self.level == 1) { self.pose = Pose2910::Level(self.level); }
         if !self.coral { self.raise = false; }
+        if let Pose2910::AlgaeReef(high) = self.pose {
+            if !self.algae && !high && io.has(Z_ALGAE_UP, Kind::Algae) { self.pose = Pose2910::AlgaeReef(true); }
+            if !self.algae && high && io.has(Z_ALGAE_DOWN, Kind::Algae) { self.pose = Pose2910::AlgaeReef(false); }
+        }
         if c.score && (self.coral || self.algae) { self.eject = 1.0; }
         let algae_out = matches!(self.pose, Pose2910::Net | Pose2910::Processor);
         if self.eject > 0.0 {
             self.eject -= io.dt;
             // (until its sensors don't see it, and a moment more)
-            if (algae_out && !io.has(Z_ALGAE, Kind::Algae)) || (!algae_out && !straight) { self.eject = self.eject.min(0.15); }
+            if (algae_out && !algae_seen) || (!algae_out && !straight) { self.eject = self.eject.min(0.15); }
         }
         self.intake = if self.eject > 0.0 {
             if algae_out { if self.pose == Pose2910::Processor { Intake::EjectProcessor } else { Intake::EjectAlgae } }
@@ -421,6 +431,11 @@ pub fn build() -> Build {
         Zone { on: Parent::Link(2), center: Vector::new(0.56, 0.0, 0.13), half: Vector::new(0.1, 0.06, 0.05), ends: true },
         // (an ALGAE seated between the rollers, not just touching them)
         Zone { on: Parent::Link(2), center: Vector::new(ALGAE_AT[0], ALGAE_AT[1], 0.0), half: Vector::new(0.06, 0.05, 0.08), ends: false },
+        // (held, it's held still while it's pressed down into the horizontal wheels, as it
+        // rattles in them run full)
+        Zone { on: Parent::Link(2), center: Vector::new(ALGAE_AT[0], ALGAE_AT[1] - 0.04, 0.0), half: Vector::new(0.08, 0.09, 0.1), ends: false },
+        Zone { on: Parent::Link(2), center: Vector::new(ALGAE_AT[0], ALGAE_AT[1] + 0.40, 0.0), half: Vector::new(0.2, 0.12, 0.15), ends: false },
+        Zone { on: Parent::Link(2), center: Vector::new(ALGAE_AT[0], ALGAE_AT[1] - 0.40, 0.0), half: Vector::new(0.2, 0.12, 0.15), ends: false },
     ];
     Build {
         team: "2910",
