@@ -32,11 +32,19 @@ const DOWN: f32 = 0.16;
 const WAND: f32 = 0.585;
 /// the indexer's floor
 const TRAY: f32 = 0.153;
+/// the intake folded part way (its squish wheels out from over the tray's front) and the elevator's
+/// height carrying a CORAL over the tray clear of them, the intake folded all the way
+const FOLD: f32 = 0.6;
+const CARRY: f32 = 0.25;
+/// how far scoring lets a CORAL down onto L2's and L3's slanted tips before letting go (further, its
+/// wall meets the BRANCH below the tip and twists it on the cup), and onto L4's post
+const PLACE: f32 = 0.015;
+const PLACE_L4: f32 = 0.07;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Pose1690 { Stow, Intake, Station, Grab, Level(u8) }
 
-pub struct Orbit { pose: Pose1690, level: u8, coral: bool, indexed: bool, deb: [f32; 2], vacuum: bool, grab: f32, settle: f32, floor: bool, scoop: f32, gone: f32, release: f32, lower: f32 }
+pub struct Orbit { pose: Pose1690, level: u8, coral: bool, indexed: bool, deb: [f32; 2], vacuum: bool, grab: f32, settle: f32, clear: f32, tries: u8, floor: bool, scoop: f32, gone: f32, release: f32, lower: f32 }
 
 fn debounce(now: bool, was: bool, t: &mut f32, dt: f32) -> bool {
     if now == was { *t = 0.0; return was }
@@ -46,10 +54,13 @@ fn debounce(now: bool, was: bool, t: &mut f32, dt: f32) -> bool {
 
 /// The wand's angle and the elevator's height (from the CAD's) for a level: the wand swung forward
 /// level, the CORAL standing on the cup's face, its bottom just above the BRANCH's tip (L4's post's
-/// top; L2's and L3's slanted tips, the next BRANCH up only just clear of its top); L1 over the trough
+/// top; L2's and L3's slanted tips, the next BRANCH up only just clear of its top). L1: the elevator
+/// all the way down, the wand short of level, the CORAL's top leaning toward the REEF, over the
+/// trough (it falls in, top first, onto the trough's floor)
 fn level_aim(l: u8) -> (f32, f32) {
+    if l == 1 { return (80.0f32.to_radians(), -DOWN); }
     let q = std::f32::consts::FRAC_PI_2;
-    let top = match l { 4 => reef::L4_TOP + 0.03, 3 => reef::L3_TIP + 0.012, 2 => reef::L2_TIP + 0.02, _ => 0.30 };
+    let top = match l { 4 => reef::L4_TOP + 0.03, 3 => reef::L3_TIP + 0.012, _ => reef::L2_TIP + 0.02 };
     // (the CORAL's middle level with the pivot: its bottom half a CORAL's length below it)
     (q, (top + 0.15 - PIVOT[1]).clamp(-DOWN, 2.0 * STAGE - DOWN))
 }
@@ -57,8 +68,9 @@ fn level_aim(l: u8) -> (f32, f32) {
 impl Orbit {
     /// intake angle, elevator height (from the CAD's), wand angle
     fn joints_for(&self, p: Pose1690) -> [f32; 3] {
-        // (letting the wand down: the cup's face onto a CORAL's top in the indexer)
-        let grab = (TRAY + 2.0 * CORAL_OR - 0.004) - (PIVOT[1] - WAND);
+        // (letting the wand down: the cup's face just onto a CORAL's top in the indexer, not pushing
+        // into it: one held pressed down into the tray springs back against the cup's hold)
+        let grab = (TRAY + 2.0 * CORAL_OR) - (PIVOT[1] - WAND);
         match p {
             Pose1690::Stow => [1.4, 0.0, 0.0],
             Pose1690::Intake => [0.0, 0.0, 0.0],
@@ -66,7 +78,9 @@ impl Orbit {
             // opening, and run, it pulls one dropping out of the chute in end first, down onto the
             // indexer, as off the carpet)
             Pose1690::Station => [1.4, 0.0, 0.0],
-            Pose1690::Grab => [1.4, grab.max(-DOWN), 0.0],
+            // (the intake folded only part way, its squish wheels out from over the tray's front, so a
+            // CORAL taken off the tray lifts clear of them)
+            Pose1690::Grab => [FOLD, grab.max(-DOWN), 0.0],
             Pose1690::Level(l) => { let (q, h) = level_aim(l); [1.4, h, q] }
         }
     }
@@ -93,8 +107,8 @@ impl Brain for Orbit {
         if self.floor { self.scoop += io.dt; }
         if let Some(l) = c.level { self.level = l; if self.coral { self.pose = Pose1690::Level(l); } }
         let (mut intake_w, mut index_w) = (0.0f32, 0.0f32);
-        // (scoring: the CORAL let down onto the BRANCH's tip first, so the tip's well up inside its
-        // mouth, then let go)
+        // (scoring: the CORAL let down onto the BRANCH's tip first, so the tip's up inside its mouth,
+        // then let go)
         if c.score && self.coral && self.lower <= 0.0 && self.release <= 0.0 { self.lower = 0.35; }
         if self.lower > 0.0 {
             self.lower -= io.dt;
@@ -108,21 +122,30 @@ impl Brain for Orbit {
             // (one at the stop: the wand down onto it, the pump on; held, up it comes)
             index_w = 1.0;
             self.vacuum = true;
-            // (the wand comes down once it lies level at the stop, both its ends down on the tray:
-            // the cup holds it as it finds it, and one held tipped stays tipped)
+            // (the wand comes down once it lies straight and level at the stop, both its ends down on
+            // the tray: the cup holds it as it finds it, and one held crooked stays crooked. One
+            // that doesn't settle so is fed back out a moment and in again, straightening it; after
+            // a few tries it's taken as it is)
             let level = io.has(Z_FRONT, Kind::Coral) && io.has(Z_BACK, Kind::Coral);
-            self.settle += io.dt;
-            if self.pose != Pose1690::Grab && (level || self.settle > 0.8) { self.pose = Pose1690::Grab; self.grab = 0.0; }
+            if self.pose != Pose1690::Grab {
+                self.settle += io.dt;
+                if self.clear > 0.0 { self.clear -= io.dt; index_w = -2.0; }
+                if (level && self.clear <= 0.0) || self.tries >= 3 { self.pose = Pose1690::Grab; self.grab = 0.0; }
+                else if self.settle > 0.8 { self.settle = 0.0; self.clear = 0.25; self.tries += 1; }
+            }
+            // (the wand coming down, the feed eases off: one pressed back hard against the stop
+            // as it's taken is held pressed, and lifting it drags it up the stop)
+            if self.pose == Pose1690::Grab { index_w = 0.3; }
             self.grab += io.dt;
             if self.grab > 2.0 { self.pose = Pose1690::Stow; self.grab = 0.0; }
         } else if !self.coral && c.intake && !c.algae_mode {
-            self.settle = 0.0;
+            (self.settle, self.clear, self.tries) = (0.0, 0.0, 0);
             self.pose = if io.near_station && !self.floor { Pose1690::Station } else { Pose1690::Intake };
             intake_w = 4.0;
             index_w = 3.0;
             self.vacuum = false;
         } else if !self.coral {
-            self.settle = 0.0;
+            (self.settle, self.clear, self.tries) = (0.0, 0.0, 0);
             self.vacuum = false;
             index_w = if matches!(self.pose, Pose1690::Intake | Pose1690::Station) { 3.0 } else { 0.0 };
         }
@@ -133,11 +156,21 @@ impl Brain for Orbit {
             if self.gone > 0.3 && (io.reef_gap > 0.5 || self.gone > 4.0) { self.pose = Pose1690::Stow; }
         } else { self.gone = 0.0; }
         let [i, h, q] = self.joints_for(self.pose);
-        let h = if self.lower > 0.0 || self.release > 0.0 { h - 0.07 } else { h };
-        // (up first, then the swing; on the way down, the swing back first)
+        // (a CORAL still down over the tray stays down there while the robot's driving or turning
+        // fast: lifted high on the wand and swung, it would be flung off the cup)
+        let down = io.q("stage") + io.q("carriage") < CARRY + 0.05 && io.q("wand").abs() < 0.3;
+        let fast = c.vx.hypot(c.vz) > 1.5 || c.omega.abs() > 2.0;
+        let (h, q) = if self.coral && down && fast && matches!(self.pose, Pose1690::Level(_)) { (CARRY, 0.0) } else { (h, q) };
+        let place = if matches!(self.pose, Pose1690::Level(2 | 3)) { PLACE } else { PLACE_L4 };
+        let h = if self.lower > 0.0 || self.release > 0.0 { h - place } else { h };
         let now = io.q("stage") + io.q("carriage");
+        // (one held over the tray is carried high enough to clear the folded intake's squish wheels,
+        // which lean in over the tray's front; until it's up past them, the intake waits part way)
+        let h = if self.coral && self.pose == Pose1690::Stow { h.max(CARRY) } else { h };
+        let i = if (self.coral || self.pose == Pose1690::Grab) && io.q("wand").abs() < 0.3 && now < CARRY - 0.02 { i.min(FOLD) } else { i };
         // (a swing with a CORAL on the cup happens high enough to clear the robot's front)
         let h = if self.coral && (io.q("wand") - q).abs() > 0.15 { h.max(0.35) } else { h };
+        // (up first, then the swing; on the way down, the swing back first)
         let q = if h > now + 0.15 { io.q("wand") } else { q };
         let h = if h < now - 0.05 && (io.q("wand") - q).abs() > 0.3 { now } else { h };
         io.joint("wand").slow = if self.coral { 0.5 } else { 1.0 };
@@ -160,9 +193,13 @@ impl Brain for Orbit {
     fn station_gap(&self) -> f32 { 0.36 }
     fn standoff(&self) -> f32 {
         // (the CORAL stands off the cup's face as far as the wand reaches: the robot stands off the
-        // face as far as puts it over the tip)
+        // face as far as puts it over the tip. For L2 and L3, 2 cm further in: the slanted BRANCH
+        // runs on in from its tip, and the CORAL's wall on that side has that much more room before
+        // it meets it. L1: the CORAL over the trough, inside its lip)
+        if self.level == 1 { return 0.08; }
         let tip = HALF + crate::robot::BUMPER_T + 0.051;
-        (PIVOT[0] + WAND + CORAL_OR - tip).max(0.0)
+        let inward = if matches!(self.level, 2 | 3) { 0.02 } else { 0.0 };
+        (PIVOT[0] + WAND + CORAL_OR - tip - inward).max(0.0)
     }
 }
 
@@ -229,7 +266,13 @@ pub fn build() -> Build {
     // go on twisting a CORAL that's already end first)
     parts.push((Parent::Chassis, ColliderBuilder::cuboid(0.13, 0.006, 0.085).translation(Vector::new(0.24, TRAY - 0.006, 0.085)), Some(("belt", Roller::belt(-Vector::X, 0.0, 0.0)))));
     parts.push((Parent::Chassis, ColliderBuilder::cuboid(0.13, 0.006, 0.085).translation(Vector::new(0.24, TRAY - 0.006, -0.085)).friction(0.1), None));
-    parts.push((Parent::Chassis, ColliderBuilder::cuboid(0.17, 0.006, 0.17).translation(Vector::new(-0.06, TRAY - 0.006, 0.0)).friction(0.1), None));
+    // (the slick floor on back to the flex wheels, its front edge chamfered: a CORAL's end coming
+    // back off the belt, pressed down into it, rides up the chamfer, never butts an edge)
+    let mut floor = Vec::new();
+    for z in [-0.17f32, 0.17] {
+        for (x, y) in [(-0.23f32, TRAY), (0.085, TRAY), (0.11, TRAY - 0.007), (0.11, TRAY - 0.012), (-0.23, TRAY - 0.012)] { floor.push(Vector::new(x, y, z)); }
+    }
+    parts.push((Parent::Chassis, ColliderBuilder::convex_hull(&floor).unwrap().friction(0.1), None));
     for s in [1.0f32, -1.0] {
         // (the funnel walls: belts running in toward the flex wheels, the right one reaching further
         // forward, so a CORAL coming in across has its right end caught first and dragged round)
@@ -252,9 +295,15 @@ pub fn build() -> Build {
             parts.push((Parent::Chassis, ColliderBuilder::cylinder(0.065, r).translation(c), Some(("feed", roll(Vector::Y * s, c, r, k).press(Vector::Z * s).travel(t)))));
         }
     }
-    // (the tray on back under the wand, to a stop that puts a CORAL's middle right under the cup)
-    parts.push((Parent::Chassis, ColliderBuilder::cuboid(0.12, 0.006, 0.09).translation(Vector::new(-0.11, TRAY - 0.0075, 0.0)).friction(0.15), None));
-    parts.push((Parent::Chassis, ColliderBuilder::cuboid(0.006, 0.05, 0.08).translation(Vector::new(-CORAL_LEN_HALF - 0.006, TRAY + 0.05, 0.0)), None));
+    // (the tray on back under the wand, to a stop that puts a CORAL's middle right under the cup;
+    // its front edge well down under the floor in front, where a CORAL's rim, pressed down into
+    // that floor, can't reach it)
+    parts.push((Parent::Chassis, ColliderBuilder::cuboid(0.12, 0.006, 0.09).translation(Vector::new(-0.11, TRAY - 0.02, 0.0)).friction(0.15), None));
+    // (slick, and only a little over a CORAL's middle: one held at the cup, pushed back against it
+    // as it was taken (or swung back on the wand as the robot drives off), slides up off it and is
+    // soon clear)
+    let sh = 0.036;
+    parts.push((Parent::Chassis, ColliderBuilder::cuboid(0.006, sh, 0.08).translation(Vector::new(-CORAL_LEN_HALF - 0.006, TRAY + sh, 0.0)).friction(0.1), None));
     // (its walls only just wider than a CORAL, from the flex wheels (which center it) back to the
     // stop: one fed back to the stop lies straight under the cup, not a few degrees crooked, which
     // the cup would hold it at. Flared out behind the flex wheels, so one coming in crooked has its
@@ -293,7 +342,7 @@ pub fn build() -> Build {
         joints,
         parts,
         zones,
-        brain: Box::new(Orbit { pose: Pose1690::Stow, level: 4, coral: false, indexed: false, deb: [0.0; 2], vacuum: false, grab: 0.0, settle: 0.0, floor: false, scoop: 0.0, gone: 0.0, release: 0.0, lower: 0.0 }),
+        brain: Box::new(Orbit { pose: Pose1690::Stow, level: 4, coral: false, indexed: false, deb: [0.0; 2], vacuum: false, grab: 0.0, settle: 0.0, clear: 0.0, tries: 0, floor: false, scoop: 0.0, gone: 0.0, release: 0.0, lower: 0.0 }),
     }
 }
 
