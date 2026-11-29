@@ -114,7 +114,7 @@ fn main() {
                 println!("   chassis y {:.4} pitch {:.4}", c.translation.y, (c.rotation * Vector::X).y);
             }
             if scene.starts_with("algae") || scene == "net" || scene == "processor" || scene == "groundalgae" {
-                let wl = r.link_poses(r.pose(&w.physics))[2];
+                let wl = r.link_poses(r.pose(&w.physics))[wli];
                 if let Some(q) = w.pieces.iter().filter(|p| p.kind == sim::pieces::Kind::Algae).map(|p| wl.inverse() * w.physics.bodies[p.body].translation()).min_by(|a, b| a.length().total_cmp(&b.length())) {
                     println!("   nearest ALGAE wrist-local ({:.2},{:.2},{:.2})", q.x, q.y, q.z);
                 }

@@ -152,9 +152,20 @@ impl Script {
                     if r.brain.algae_back(AlgaeAt::Ground) {
                         if !algae {
                             let ball = w.pieces.iter().rev().find(|q| q.kind == Kind::Algae).map(|q| w.physics.bodies[q.body].translation()).unwrap_or(p);
+                            // (lined up so the ball comes in where across its width it takes one:
+                            // `algae_side` to its right)
+                            let side = r.brain.algae_side();
+                            let right = *b.rotation() * Vector::Z;
+                            let ball = if side != 0.0 { ball - right * side } else { ball };
                             let to = Vector::new(ball.x - p.x, 0.0, ball.z - p.z).normalize_or_zero();
                             face_yaw(&mut c, -to);
-                            if t > 0.6 && fwd.dot(to) < -0.98 { c.vx = -fwd.x * 0.6; c.vz = -fwd.z * 0.6; }
+                            if t > 0.6 && fwd.dot(to) < -0.98 {
+                                c.vx = -fwd.x * 0.6; c.vz = -fwd.z * 0.6;
+                                if side != 0.0 {
+                                    let off = Vector::new(ball.x - p.x, 0.0, ball.z - p.z).dot(right);
+                                    c.vx += right.x * (off * 3.0).clamp(-0.4, 0.4); c.vz += right.z * (off * 3.0).clamp(-0.4, 0.4);
+                                }
+                            }
                         }
                     } else if t > 0.6 && !algae { c.vx = fwd.x * 0.6; c.vz = fwd.z * 0.6; }
                     if algae && self.name != "groundalgae" { self.phase = 10; self.t0 = t; }
