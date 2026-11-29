@@ -176,7 +176,10 @@ impl Spectre {
                 // (the BRANCH's tip, back from the robot's middle: 2.3 in out from the face, which
                 // is the standoff and its half-length with bumpers away)
                 let tip = self.standoff() + (16.75 + 2.34) * IN;
-                let along = 0.17;
+                // (the CORAL's middle that far back from the tip along it: its end just short of the
+                // tip; at L4 further, its rim well over the pipe's top as the robot drives in under
+                // it, arm up, from half a meter out)
+                let along = if l == 4 { 0.23 } else { 0.17 };
                 reach(-tip - a.cos() * along, h - a.sin() * along, a, CORAL_AT, 0.0)
             }
             // (an ALGAE on the REEF: low ones at about 0.87 m, high ones about 1.27 m, 0.15 m in
