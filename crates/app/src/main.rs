@@ -17,7 +17,8 @@ pub struct Sim(pub World);
 #[derive(Resource)]
 pub struct You(pub usize);
 
-/// A robot asked for (its key): the match starts over with it
+/// A robot asked for (its key): the match starts over with it (START / Enter mid-match asks for
+/// the robot you have)
 #[derive(Resource, Default)]
 pub struct Switch(pub Option<&'static str>);
 
@@ -32,9 +33,14 @@ fn switch(mut commands: Commands, mut want: ResMut<Switch>, mut sim: ResMut<Sim>
 }
 
 fn main() {
+    // (an installed release: the installer's and updater's hooks run first, and exit when it's one of
+    // theirs)
+    #[cfg(feature = "velopack")]
+    velopack::VelopackApp::build().run();
     let robot = std::env::var("REEF_ROBOT").unwrap_or_else(|_| "2910".into());
     let mut w = World::new(vec![sim::robots::build(&robot)], vec![]);
-    w.start();
+    // (it waits for START / Enter; a scripted run, or REEF_START=1, starts at once)
+    if std::env::var("REEF_SCRIPT").is_ok() || std::env::var("REEF_START").is_ok() { w.start(); }
     let mut app = App::new();
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window { title: "REEFSCAPE sim".into(), resolution: (1600u32, 900u32).into(), ..default() }),

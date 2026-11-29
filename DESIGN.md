@@ -54,8 +54,20 @@ Driving as in MoSimulator / FRSim (left stick translate field-relative, right st
 | Left stick press | Climb |
 | Right stick press | Swap the camera's orientation |
 | Select (Back) / F1-F4 | Switch robot (next / 2910, 5940, 1678, 1690); the match starts over |
+| Start / Enter | Start the match (the app opens before it, robots disabled); once it's on or over, start it over with the same robot |
 
 Robots built for it can take a CORAL while holding an ALGAE.
+
+Start isn't in the original spec: it was free, so it starts (and restarts) the match.
+
+## HUD
+
+A scoreboard at the top: each alliance's score with how it's made up (CORAL on L1-L4, ALGAE in the
+NET and the PROCESSOR, LEAVE, BARGE), and between them the period (PRE-MATCH, AUTO, TELEOP, FINAL)
+and the time left in it, amber in the last 20 s (the endgame). At the bottom left, your robot: its
+team and name, the F1-F4 picks with yours lit, CORAL / ALGAE mode, the level it's set to (holding an
+ALGAE, L4 is the NET and L1 the PROCESSOR) and what it holds. Before the match and after it, a banner
+says how to start it, or the result.
 
 ## Human player feeding
 

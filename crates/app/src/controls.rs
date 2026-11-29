@@ -5,7 +5,7 @@
 //! mode; D-pad left: the next camera; the left stick's click climbs, the right's turns the camera
 //! round. On a keyboard: WASD drive, Q / E turn, 1-4 the levels (or Y X B A keys: U I O P), Space
 //! scores, Left Shift intakes, Z / C align left / right, R / F CORAL / ALGAE mode, V the camera, T
-//! turns it, G climbs.
+//! turns it, G climbs. START (or Enter) starts the match; once it's on, or over, it starts it over.
 
 use bevy::prelude::*;
 use sim::robot::Command;
@@ -54,6 +54,11 @@ fn read(keys: Res<ButtonInput<KeyCode>>, pads: Query<&Gamepad>, mut sim: ResMut<
         let now = sim.0.robots.get(you.0).map(|r| r.team).unwrap_or("");
         let i = sim::robots::ALL.iter().position(|r| r.0 == now).map(|i| (i + 1) % sim::robots::ALL.len()).unwrap_or(0);
         switch.0 = Some(sim::robots::ALL[i].0);
+    }
+    // (START / Enter: the match begins; started already, or over, it starts over with the same robot)
+    if hit(GamepadButton::Start) || kh(KeyCode::Enter) || kh(KeyCode::NumpadEnter) {
+        if sim.0.phase == sim::world::Phase::Pre { sim.0.start(); }
+        else if let Some(r) = sim.0.robots.get(you.0) { switch.0 = Some(r.team); }
     }
     if hit(GamepadButton::DPadUp) || kh(KeyCode::KeyR) { modes.algae = false; }
     if hit(GamepadButton::DPadDown) || kh(KeyCode::KeyF) { modes.algae = true; }
