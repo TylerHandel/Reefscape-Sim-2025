@@ -1,10 +1,17 @@
 {"frame": [[0,0,1],[0,1,0],[-1,0,0]], "origin": [0,0,0],
  "links": [
-  {"name": "intake", "match": ["1690-25-2600"], "origin": [0.20, 0.20, 0.0]},
+  {"name": "intake", "match": ["1690-25-2600"], "origin": [0.21, 0.23, 0.0]},
   {"name": "stage", "match": ["Cut-Extrude41"], "region": [-0.2, 0.2, 0.0, 1.2, 0.18, 0.3], "origin": [0.0, 0.0, 0.0]},
-  {"name": "carriage", "match": ["1690-2025-4000 basepart", "1690-2025-4141"], "origin": [0.0, 0.0, 0.0]},
+  {"name": "carriage", "match": ["1690-2025-4000 basepart", "1690-2025-4141", "1690-25-1230"], "origin": [0.0, 0.0, 0.0]},
   {"name": "wand", "match": ["wand", "1690-25-5100", "Vacuum Cup", "Pompa", "4133", "41116"], "origin": [0.0, 0.987, 0.0]},
   {"name": "chassis", "origin": [0, 0, 0]}
  ],
- "skip": ["screw", "\\bnut\\b", "nylock", "washer", "rivet", "\\bbolt\\b", "Bumper", "^Conne", "Ferrule", "Zip Tie", "shieldes", "protector plate", "1690-25-4000\\+5000 <1> / 1690-2025-4100"],
+ "skip": ["screw", "\\bnut\\b", "nylock", "washer", "\\brivet", "\\bbolt\\b", "Bumper", "^Conne", "Ferrule", "Zip Tie", "shieldes", "protector plate", "1690-25-4000\\+5000 <1> / 1690-2025-4100"],
+ "drop": [["<1690-25-1000-BasePart>-<<general GEO>-<Fillet2>>", "a bumper-sized block round the frame (the bumpers are drawn from the sim's colliders)"],
+          ["1690-25-2600 <1> / <1690-25-3000 Basepart>", "a copy of the indexer's top plate in the intake's assembly (it swung up with the intake)"],
+          ["1690-2025-4140 v2 short version <1> / <1690-2025-4141 - new design sketch>-<Move Face6>", "a second copy of the carriage block, in the same place"]],
+ "drive": ["1690-21-1900_V-Y"],
+ "spin": ["1690-25-26[12]0 <1> / Cut-Extrude1", "1690-25-2770 <1> / Cut-Extrude1", "1690-25-2672 <1>"],
+ "spin_as": [["1690-25-2672 <1>", "intake", 1], ["1690-25-(26[12]0|2770) <1> / Cut-Extrude1", "intake", -1],
+             ["1690-25-3000 <1> / .*am-3945", "feed", "z"]],
  "min_part": 0.012}

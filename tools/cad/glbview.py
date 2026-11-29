@@ -1,6 +1,7 @@
 """Orthographic render of GLBs (z-buffer, lit by their normals): glbview.py <out.png> <view> <px/m>
 <glb[@dx,dy,dz]>... ; view: side (looking -z: x right, y up), top (x right, -z up), front (looking -x).
-Optional env GRID=1 draws a 5 cm grid, ORIGIN=x,y marks a point."""
+Optional env GRID=1 draws a 5 cm grid, ORIGIN=x,y marks a point; SPINCOLOR=1 draws the turning nodes
+(every mesh after the first) orange, SPINONLY=1 only them."""
 import json, struct, sys, os
 import numpy as np
 from PIL import Image, ImageDraw
@@ -13,11 +14,12 @@ for spec in sys.argv[4:]:
     def arr(ai, dt, w):
         a = g["accessors"][ai]; v = g["bufferViews"][a["bufferView"]]
         return np.frombuffer(d, dtype=dt, count=a["count"] * w, offset=bo + v["byteOffset"]).reshape(-1, w)
-    for pr in g["meshes"][0]["primitives"]:
+    for pr in [pr for mi, m in enumerate(g["meshes"]) for pr in m["primitives"] if not (os.environ.get("SPINONLY") and mi == 0)]:
         P = arr(pr["attributes"]["POSITION"], "<f4", 3).astype(np.float64) + off
         N = arr(pr["attributes"]["NORMAL"], "<f4", 3).astype(np.float64)
         T = arr(pr["indices"], "<u4", 1).reshape(-1, 3)
         col = np.array(g["materials"][pr["material"]]["pbrMetallicRoughness"]["baseColorFactor"][:3])
+        if os.environ.get("SPINCOLOR") and pr not in g["meshes"][0]["primitives"]: col = np.array([1.0, 0.45, 0.05])
         if os.environ.get("ROTZ"):
             a = np.radians(float(os.environ["ROTZ"])); Rz = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
             P = P @ Rz.T; N = N @ Rz.T
