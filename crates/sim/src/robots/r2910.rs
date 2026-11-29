@@ -484,8 +484,9 @@ pub fn build() -> Build {
     // (cot of those angles); the skin wrapping them (sim::algae's wrap) doesn't change that, its
     // pieces' radial pulls cancelling either side. Pressed in deeper (the REEF, the carpet) the
     // angles open and it's pulled in until the motor stalls under it, as theirs does.
-    // (A grip is one friction for every piece: the CORAL, harder PVC, would want less (1.4, the
-    // default, takes one off the carpet more surely), the ball needs this.)
+    // (The horizontal wheels, which a CORAL passes under too, grip it, harder PVC, with the
+    // default 1.4, which takes one off the carpet more surely (109 of 120 intakes over five solver
+    // settings, 96 at 2.0); the ball with this: grip_algae.)
     // The upper roller rides on the link, not on a sprung slide as the horizontal wheels do: its
     // tread is far stiffer than the ball, and on a light sprung body the ball's rigid core, pulled
     // in by the stalled rollers, pushed it to the end of its travel and then passed round it, the
@@ -493,7 +494,7 @@ pub fn build() -> Build {
     const GRIP: f32 = 2.0;
     {
         let c = Vector::new(HW[0], HW[1], 0.0);
-        parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.149, HW[2]).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("top", Roller::about(-Vector::Z, c, HW[2], give, k).press(Vector::Y).grip(GRIP).motor(TOP_MOTOR, HW_RATIO, 1.0).limits(TOP_STATOR, TOP_SUPPLY)))));
+        parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.149, HW[2]).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("top", Roller::about(-Vector::Z, c, HW[2], give, k).press(Vector::Y).grip_algae(GRIP).motor(TOP_MOTOR, HW_RATIO, 1.0).limits(TOP_STATOR, TOP_SUPPLY)))));
         let c = Vector::new(UR[0], UR[1], 0.0);
         parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.149, UR[2]).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("top", Roller::about(-Vector::Z, c, UR[2], 0.0, 0.0).grip(GRIP).motor(TOP_MOTOR, UR_RATIO, 1.0).limits(TOP_STATOR, TOP_SUPPLY)))));
     }

@@ -481,7 +481,9 @@ impl Robot {
                     if oc.user_data == crate::algae::SHELL { continue }
                     let Some(ob) = oc.parent() else { continue };
                     let obody = &physics.bodies[ob];
-                    let mu = CoefficientCombineRule::combine(r.grip, oc.friction(), CoefficientCombineRule::Max, oc.friction_combine_rule());
+                    // (an ALGAE's core: the roller's grip on an ALGAE)
+                    let g = if oc.user_data == crate::algae::CORE { r.grip_algae.unwrap_or(r.grip) } else { r.grip };
+                    let mu = CoefficientCombineRule::combine(g, oc.friction(), CoefficientCombineRule::Max, oc.friction_combine_rule());
                     for man in pair.manifolds() {
                         for pt in &man.points {
                             if pt.data.impulse <= 0.0 { continue }

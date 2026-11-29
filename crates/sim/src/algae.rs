@@ -502,9 +502,10 @@ impl Soft {
             let mut c = 2.0 * ZETA * (k * m).sqrt();
             if approach < -1e-3 { c = c.min(f / -approach); }
             // (friction: the two surfaces' coefficients combined as Rapier would, the roller's grip
-            // and all)
+            // and all: its grip on an ALGAE, if it has its own)
             let oc = &physics.colliders[t.other];
-            let mu = CoefficientCombineRule::combine(MU, oc.friction(), CoefficientCombineRule::Average, oc.friction_combine_rule());
+            let of = rollers.get(t.other).and_then(|r| r.grip_algae).unwrap_or(oc.friction());
+            let mu = CoefficientCombineRule::combine(MU, of, CoefficientCombineRule::Average, oc.friction_combine_rule());
             // the patch's three joints, each a spring or a motor along the line from an anchor 1 m
             // back in the other body to the patch on the ball (so it acts along that line however
             // either turns this step): the normal's a spring at the force law, the surface's two ways
