@@ -1,0 +1,10 @@
+{"frame": [[0,-1,0],[0,0,1],[-1,0,0]], "origin": [0,0,0],
+ "links": [
+  {"name": "intake", "match": ["Orbit Intake"], "origin": [0.141, 0.236, 0.0]},
+  {"name": "stage", "match": ["1678-25-P-0702"], "origin": [-0.173, 0.0, 0.0]},
+  {"name": "carriage", "match": ["1678-25-P-0752", "1678-25-P-0756"], "origin": [-0.173, 0.0, 0.0]},
+  {"name": "pivot", "match": ["End Effector"], "origin": [-0.173, 0.524, 0.0], "rot": 0.412},
+  {"name": "chassis", "origin": [0, 0, 0]}
+ ],
+ "skip": ["screw", "\\bnut\\b", "nylock", "washer", "rivet", "\\bbolt\\b", "Bumper", "^Conne", "Ferrule", "Zip Tie", "/ id108$", "Reference Cube"],
+ "min_part": 0.012}

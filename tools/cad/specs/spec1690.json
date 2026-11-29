@@ -1,0 +1,10 @@
+{"frame": [[0,0,1],[0,1,0],[-1,0,0]], "origin": [0,0,0],
+ "links": [
+  {"name": "intake", "match": ["1690-25-2600"], "origin": [0.20, 0.20, 0.0]},
+  {"name": "stage", "match": ["Cut-Extrude41"], "region": [-0.2, 0.2, 0.0, 1.2, 0.18, 0.3], "origin": [0.0, 0.0, 0.0]},
+  {"name": "carriage", "match": ["1690-2025-4000 basepart", "1690-2025-4141"], "origin": [0.0, 0.0, 0.0]},
+  {"name": "wand", "match": ["wand", "1690-25-5100", "Vacuum Cup", "Pompa", "4133", "41116"], "origin": [0.0, 0.987, 0.0]},
+  {"name": "chassis", "origin": [0, 0, 0]}
+ ],
+ "skip": ["screw", "\\bnut\\b", "nylock", "washer", "rivet", "\\bbolt\\b", "Bumper", "^Conne", "Ferrule", "Zip Tie", "shieldes", "protector plate", "1690-25-4000\\+5000 <1> / 1690-2025-4100"],
+ "min_part": 0.012}

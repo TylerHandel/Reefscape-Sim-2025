@@ -70,8 +70,7 @@ piles up in the chute.
 team's published CAD, binder and code where public, mechanism by mechanism.
 
 Each is drawn from its team's public 2025 CAD (STEP export, tessellated with normals from the true
-surfaces so curved parts shade smoothly, decimated, split by moving part; tools/cad in the session
-notes). The physics follows the same CAD where the CAD can be read with confidence: joints,
+surfaces so curved parts shade smoothly, decimated, split by moving part; tools/cad). The physics follows the same CAD where the CAD can be read with confidence: joints,
 pivots, elevator travel, wheel and roller positions and sizes. Where it can't, it's a stated
 heuristic: 1678's end effector and the 1678/1690 intakes' roller layout (5940's), and a belt-driven
 far side standing in for 5940's plate. Wheel compliance follows the wheel type: stars, whose spokes

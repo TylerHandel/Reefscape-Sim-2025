@@ -1,0 +1,10 @@
+{"frame": [[0,-1,0],[0,0,1],[-1,0,0]], "origin": [0,0,0],
+ "links": [
+  {"name": "pivot", "match": ["Stage 0"], "origin": [-0.261, 0.324, 0.0], "rot": 0.054},
+  {"name": "arm1", "match": ["Stage 1"], "origin": [-0.261, 0.324, 0.0], "rot": 0.054},
+  {"name": "extend", "match": ["Stage 2"], "origin": [-0.261, 0.324, 0.0], "rot": 0.054},
+  {"name": "wrist", "match": ["53 - 2025 Intake"], "origin": [0.368, 0.197, 0.0], "rot": 0.0},
+  {"name": "chassis", "match": ["21 - 2025 Drivebase", "31 - 2025 Pivot", "41 - 2025 Climber"], "origin": [0, 0, 0]}
+ ],
+ "skip": ["screw", "\\bnut\\b", "nylock", "washer", "rivet", "\\bbolt\\b", "Bumper", "^Conne", "Ferrule", "Zip Tie", "Origin Cube"],
+ "min_part": 0.012}
