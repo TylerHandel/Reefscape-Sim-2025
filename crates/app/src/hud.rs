@@ -37,7 +37,7 @@ fn font(size: f32) -> TextFont { TextFont { font_size: bevy::text::FontSize::Px(
 
 fn spawn(mut commands: Commands) {
     // the scoreboard, top center: blue, the clock, red
-    commands.spawn(Node { position_type: PositionType::Absolute, top: px(10.0), width: percent(100.0), justify_content: JustifyContent::Center, ..default() }).with_children(|bar| {
+    commands.spawn((Node { position_type: PositionType::Absolute, top: px(10.0), width: percent(100.0), justify_content: JustifyContent::Center, ..default() }, crate::shell::HudRoot)).with_children(|bar| {
         bar.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Stretch, column_gap: px(4.0), ..default() }).with_children(|row| {
             side(row, 0);
             row.spawn((Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::Center, padding: UiRect::axes(px(16.0), px(4.0)), min_width: px(130.0), border_radius: BorderRadius::all(px(6.0)), ..default() }, BackgroundColor(PANEL))).with_children(|c| {
@@ -48,18 +48,18 @@ fn spawn(mut commands: Commands) {
         });
     });
     // your robot, bottom left
-    commands.spawn((Node { position_type: PositionType::Absolute, bottom: px(12.0), left: px(12.0), flex_direction: FlexDirection::Column, row_gap: px(3.0), padding: UiRect::axes(px(12.0), px(8.0)), border_radius: BorderRadius::all(px(6.0)), ..default() }, BackgroundColor(PANEL))).with_children(|p| {
+    commands.spawn((Node { position_type: PositionType::Absolute, bottom: px(12.0), left: px(12.0), flex_direction: FlexDirection::Column, row_gap: px(3.0), padding: UiRect::axes(px(12.0), px(8.0)), border_radius: BorderRadius::all(px(6.0)), ..default() }, BackgroundColor(PANEL), crate::shell::HudRoot)).with_children(|p| {
         p.spawn((Text::new(""), font(20.0), TextColor(TEXT), Slot::Robot));
         p.spawn((Text::new(""), font(17.0), TextColor(TEXT), Slot::State));
         p.spawn((Text::new(""), font(14.0), TextColor(DIM))).with_children(|t| {
             for (i, r) in sim::robots::ALL.iter().enumerate() {
                 t.spawn((TextSpan::new(format!("F{} {}   ", i + 1, r.0)), font(14.0), TextColor(DIM), Pick(i)));
             }
-            t.spawn((TextSpan::new("Enter / START: start or restart"), font(14.0), TextColor(DIM)));
+            t.spawn((TextSpan::new("Enter: start or restart   Esc / Menu: pause"), font(14.0), TextColor(DIM)));
         });
     });
     // the banner, center: before the match and after it
-    commands.spawn((Node { position_type: PositionType::Absolute, top: percent(34.0), width: percent(100.0), justify_content: JustifyContent::Center, ..default() }, BannerBox)).with_children(|b| {
+    commands.spawn((Node { position_type: PositionType::Absolute, top: percent(34.0), width: percent(100.0), justify_content: JustifyContent::Center, ..default() }, BannerBox, crate::shell::HudRoot)).with_children(|b| {
         b.spawn((Node { padding: UiRect::axes(px(28.0), px(16.0)), border_radius: BorderRadius::all(px(8.0)), ..default() }, BackgroundColor(PANEL))).with_children(|b| {
             b.spawn((Text::new(""), font(28.0), TextColor(TEXT), TextLayout::justify(Justify::Center), Slot::Banner));
         });
