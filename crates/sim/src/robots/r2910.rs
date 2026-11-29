@@ -248,11 +248,10 @@ impl Brain for Spectre {
             if !matches!(self.pose, Pose2910::AlgaeReef(_)) { self.pose = Pose2910::AlgaeGround; }
             Intake::CollectAlgae
         } else if self.coral || straight {
-            if matches!(self.pose, Pose2910::Level(2..=4)) {
-                // (INDEX_CORAL_BACKWARD, as their code does before scoring out the back: in until
-                // the front sensor's clear of it (here: pressed on the back stop))
-                if front { Intake::IndexBackward } else { Intake::Hold }
-            } else if front == back { Intake::Hold } else if back { Intake::IndexForward } else { Intake::IndexBackward }
+            // (HOLDING_CORAL_STRAIGHT: seen by both, held; by the front one only, slid out toward the
+            // mouth, back in (INDEX_CORAL_BACKWARD, as they also run it before scoring out the back,
+            // here only until it's on the back stop again); by the back one only, out)
+            if front == back { Intake::Hold } else if back { Intake::IndexForward } else { Intake::IndexBackward }
         } else if self.algae { Intake::HoldAlgae } else { Intake::Off };
         // (a piece just taken: off the floor or the REEF to carry it)
         if self.coral && matches!(self.pose, Pose2910::Ground | Pose2910::Station) { self.pose = Pose2910::HoldCoral; }
@@ -409,8 +408,8 @@ pub fn build() -> Build {
     let zones = vec![
         // (the back and front CANranges: a CORAL on the back stop has an end in front of each; one
         // slid forward off it, only in front of the front one, and their code pulls it back in)
-        Zone { on: Parent::Link(2), center: Vector::new(0.02, 0.0, 0.0), half: Vector::new(0.035, 0.04, 0.04), ends: true },
-        Zone { on: Parent::Link(2), center: Vector::new(0.32, 0.0, 0.0), half: Vector::new(0.1, 0.04, 0.04), ends: true },
+        Zone { on: Parent::Link(2), center: Vector::new(0.02, 0.0, 0.0), half: Vector::new(0.035, 0.07, 0.05), ends: true },
+        Zone { on: Parent::Link(2), center: Vector::new(0.32, 0.0, 0.0), half: Vector::new(0.1, 0.07, 0.05), ends: true },
         // (the front left and right ones, out past the front wheels either side: both see a CORAL
         // only when it lies across the mouth)
         Zone { on: Parent::Link(2), center: Vector::new(0.56, 0.0, -0.13), half: Vector::new(0.1, 0.06, 0.05), ends: true },
