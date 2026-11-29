@@ -16,13 +16,28 @@
 //!     Pointing down, its flex wheel comes up through the tray's slot under a CORAL the indexer has
 //!     fed back; pointing straight back over a REEF face it hangs the CORAL straight down over L4.
 //! The CORAL goes intake to indexer to end effector by its wheels alone.
+//!
+//! ALGAE, as their code (Superstructure, EndEffector, Constants) does it: the end effector's one
+//! motor runs the squish wheels backward of its CORAL direction (6.66:1: in at full, held at 8%,
+//! out at 30% at the PROCESSOR, 7.5 V at the NET, 80% otherwise); their algae CANrange (seen within
+//! 10 cm through a 0.15 s debounce, lost past 24 cm) says whether it has one. Its poses are theirs
+//! (their pivot angles as turns from the handoff, as for the CORAL; their elevator's inches, about
+//! half the carriage's travel, as 2 H + 4 cm, as their L2-L4 heights come out against ours):
+//! GRABBING_ALGAE (-39 deg, 19.8 in for L3, 12 in for L2), then POST_ALGAE_IDLE (-90 deg up, 16 / 10.5
+//! in) till it's backed off, IDLE_HAS_ALGAE (-90 deg, 1 in); GRABBING_ALGAE_GROUND (4.5 deg, 6 in:
+//! straight back, low); SCORE_PROCESSOR (-74 deg, 1 in); the NET: PRE_PLACE_NET (-140 deg, 10.4 in),
+//! a whip there, then SCORE_NET (-130 deg, 28 in), spat once the elevator's past 13 in. Holding
+//! an ALGAE it can still take a CORAL into its indexer (IDLE_HAS_ALGAE's intake), which waits there.
+//! The ALGAE's held on its end effector's +y side, the same as a CORAL's mouth: over the robot's
+//! back, so (as in their code, whose robot's front is this one's back) it faces the REEF, the NET
+//! and the PROCESSOR with its back.
 
 use rapier3d::prelude::*;
 use rapier3d::math::{Pose, Rotation, Vector};
 
 use crate::drive::DriveCfg;
 use crate::field::reef;
-use crate::pieces::{Kind, CORAL_OR};
+use crate::pieces::{Kind, ALGAE_R, CORAL_OR};
 use crate::robot::{Brain, Build, Io, Joint, JointKind, Parent, Zone};
 use crate::rollers::Roller;
 
@@ -42,9 +57,12 @@ const TRAY: f32 = 0.153;
 const HANDOFF: f32 = 1.5 * std::f32::consts::PI;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Pose5940 { Stow, Intake, Level(u8) }
+enum Pose5940 { Stow, Intake, Level(u8), AlgaeReef(bool), AlgaeGround, PostAlgae(bool), AlgaeHold, Net, Processor }
 
-pub struct Taiyaki { pose: Pose5940, level: u8, eject: f32, coral: bool, indexed: bool, gone: f32, deb: [f32; 2], jam: f32, clear: f32, unseated: f32 }
+pub struct Taiyaki { pose: Pose5940, level: u8, eject: f32, coral: bool, indexed: bool, gone: f32, deb: [f32; 2], jam: f32, clear: f32, unseated: f32,
+    /// an ALGAE held (their algae CANrange); scoring one: how long it's been at it (the NET's whip,
+    /// throw and spit; the PROCESSOR's spit)
+    algae: bool, adeb: f32, ascore: f32 }
 
 fn debounce(now: bool, was: bool, t: &mut f32, dt: f32) -> bool {
     if now == was { *t = 0.0; return was }
@@ -75,6 +93,26 @@ fn level_aim(l: u8) -> (f32, f32, f32) {
     (q, held_at(q).0, 0.78)
 }
 
+/// Their ALGAE poses (Superstructure: elevator inches, pivot degrees), as ours (their angle a is our
+/// q = HANDOFF - (93 - a); their elevator's inches, measured on its first stage, are about half the
+/// carriage's travel: h = 2 H + 4 cm, as their L2-L4 heights come out against ours)
+fn their(inches: f32, deg: f32) -> (f32, f32) {
+    let d = std::f32::consts::PI / 180.0;
+    (HANDOFF - (93.0 - deg) * d, (2.0 * inches * crate::field::IN + 0.04).clamp(0.0, 2.0 * STAGE))
+}
+/// the ALGAE squish wheels' surface speed with the motor full (3 in wheels, 6.66:1 off a Kraken
+/// X60), and the end effector's CORAL wheels' (here: their spit, 0.6, at 3 m/s)
+const ALGAE_FULL: f32 = 3.6;
+const CORAL_FULL: f32 = 5.0;
+/// their EndEffector's ALGAE duty cycles (+: in): taking one, holding it, the PROCESSOR, the NET
+/// (7.5 V), any other spit
+const ALGAE_IN: f32 = 1.0;
+const ALGAE_IDLE: f32 = 0.08;
+const ALGAE_PROCESSOR: f32 = -0.3;
+const ALGAE_NET: f32 = -7.5 / 12.0;
+/// where an ALGAE sits between the squish wheels (the end effector's frame), off to the side the
+/// wheels are on
+const ALGAE_AT: [f32; 3] = [0.27, 0.30, -0.15];
 /// How long the end effector runs out to let a CORAL go
 const EJECT_T: f32 = 0.35;
 /// The least the elevator lifts a CORAL being swung round
@@ -117,8 +155,28 @@ impl Taiyaki {
             Pose5940::Stow => [1.4, hand, HANDOFF],
             Pose5940::Intake => [0.0, hand, HANDOFF],
             Pose5940::Level(l) => { let (q, _, y) = level_aim(l); [1.4, lift(q, y), q] }
+            // (GRABBING_ALGAE: -39° at 19.8 in (L3), 12 in (L2); POST_ALGAE_IDLE: -90° at 16 in, 10.5 in;
+            // GRABBING_ALGAE_GROUND: 4.5° at 6 in; IDLE_HAS_ALGAE: -90° at 1 in; the PROCESSOR: -74° at
+            // 1 in; PRE_PLACE_NET: -140° at 10.4 in, its throw -130° at 28 in)
+            Pose5940::AlgaeReef(high) => { let (q, h) = their(if high { 19.78 } else { 12.0 }, -39.0); [1.4, h, q] }
+            Pose5940::PostAlgae(high) => { let (q, h) = their(if high { 16.0 } else { 10.5 }, -90.0); [1.4, h, q] }
+            Pose5940::AlgaeGround => { let (q, h) = their(6.04, 4.48); [1.4, h, q] }
+            Pose5940::AlgaeHold => { let (q, h) = their(1.0, -90.0); [1.4, h, q] }
+            Pose5940::Processor => { let (q, h) = their(1.0, -74.0); [1.4, h, q] }
+            Pose5940::Net => { let (q, h) = if self.ascore > NET_WHIP { their(28.0, -130.0) } else { their(10.4, -140.0) }; [1.4, h, q] }
         }
     }
+}
+
+/// The NET's whip: how long it waits at its pre-place before the throw (their NET_PRE_DELAY and
+/// WHIP_DELAY)
+const NET_WHIP: f32 = 0.25;
+
+/// their algae CANrange's debounce (0.15 s) seeing one; losing one, at once once it's past 24 cm
+fn debounce_algae(now: bool, was: bool, t: &mut f32, dt: f32) -> bool {
+    if now == was { *t = 0.0; return was }
+    *t += dt;
+    if (now && *t > 0.15) || (!now && *t > 0.05) { *t = 0.0; now } else { was }
 }
 
 /// zones: a CORAL held in the end effector; one in the indexer
@@ -126,17 +184,78 @@ const Z_HELD: usize = 0;
 const Z_INDEX: usize = 1;
 const Z_ACROSS: usize = 2;
 const Z_SEATED: usize = 3;
+/// (their algae CANrange, between the squish wheels looking out at an ALGAE: one within 10 cm, one
+/// still within 24 cm; and, reaching for one on the REEF, where one would be a level up or down)
+const Z_ALGAE: usize = 4;
+const Z_ALGAE_HELD: usize = 5;
+const Z_ALGAE_UP: usize = 6;
+const Z_ALGAE_DOWN: usize = 7;
 
 impl Brain for Taiyaki {
     fn update(&mut self, io: &mut Io) {
         let c = io.cmd;
         self.coral = debounce(io.has(Z_HELD, Kind::Coral), self.coral, &mut self.deb[0], io.dt);
         self.indexed = debounce(io.has(Z_INDEX, Kind::Coral), self.indexed, &mut self.deb[1], io.dt);
-        if let Some(l) = c.level { self.level = l; if self.coral { self.pose = Pose5940::Level(l); } }
+        // (their algae CANrange: an ALGAE's seen once it's within 10 cm, lost once it's past 24 cm,
+        // through their 0.15 s debounce)
+        let seen = io.has(if self.algae { Z_ALGAE_HELD } else { Z_ALGAE }, Kind::Algae);
+        self.algae = debounce_algae(seen, self.algae, &mut self.adeb, io.dt);
+        if let Some(l) = c.level {
+            self.level = l;
+            if self.algae {
+                // (holding an ALGAE: the NET (PRE_PLACE_NET), the PROCESSOR (SCORE_PROCESSOR))
+                if l == 4 { self.pose = Pose5940::Net; self.ascore = 0.0; } else if l == 1 { self.pose = Pose5940::Processor; self.ascore = 0.0; }
+            } else if self.coral { self.pose = Pose5940::Level(l); }
+            else if l == 2 || l == 3 { self.pose = Pose5940::AlgaeReef(l == 3); }
+        }
+        if let Pose5940::AlgaeReef(high) = self.pose {
+            // (their code knows the face's ALGAE's level from its angle round the REEF; here, by
+            // seeing it a level up or down)
+            if !self.algae && !high && io.has(Z_ALGAE_UP, Kind::Algae) { self.pose = Pose5940::AlgaeReef(true); }
+            if !self.algae && high && io.has(Z_ALGAE_DOWN, Kind::Algae) { self.pose = Pose5940::AlgaeReef(false); }
+        }
+        // (from the carpet (GRABBING_ALGAE_GROUND), held while asked)
+        if c.intake && c.algae_mode && !self.algae && !self.coral { self.pose = Pose5940::AlgaeGround; }
+        if self.pose == Pose5940::AlgaeGround && !c.intake && !self.algae { self.pose = Pose5940::Stow; }
+        let algae_pose = matches!(self.pose, Pose5940::AlgaeReef(_) | Pose5940::AlgaeGround | Pose5940::PostAlgae(_) | Pose5940::AlgaeHold | Pose5940::Net | Pose5940::Processor);
+        // (an ALGAE taken: off the REEF (POST_ALGAE_IDLE, the end effector up) till it's backed away;
+        // then held low (IDLE_HAS_ALGAE))
+        if self.algae {
+            if let Pose5940::AlgaeReef(high) = self.pose { self.pose = Pose5940::PostAlgae(high); }
+            if self.pose == Pose5940::AlgaeGround { self.pose = Pose5940::AlgaeHold; }
+            if matches!(self.pose, Pose5940::PostAlgae(_)) && io.reef_gap > 0.6 { self.pose = Pose5940::AlgaeHold; }
+            if self.pose == Pose5940::Stow { self.pose = Pose5940::AlgaeHold; }
+        }
+        let mut algae_duty: Option<f32> = None;
+        if algae_pose && !self.coral {
+            algae_duty = Some(match self.pose {
+                Pose5940::AlgaeReef(_) | Pose5940::AlgaeGround if !self.algae => ALGAE_IN,
+                Pose5940::Net | Pose5940::Processor if c.score || self.ascore > 0.0 => {
+                    // (scoring: at the PROCESSOR spat out softly; at the NET whipped (a moment at
+                    // its pre-place), then thrown, the elevator shooting up, spat out at 7.5 V once
+                    // it's past 13 in)
+                    self.ascore += io.dt;
+                    if self.pose == Pose5940::Processor { ALGAE_PROCESSOR }
+                    else if self.ascore > NET_WHIP && io.q("stage") + io.q("carriage") >= their(13.0, 0.0).1 { ALGAE_NET } else { ALGAE_IDLE }
+                }
+                _ => ALGAE_IDLE,
+            });
+            // (scored: once it's gone, a moment on, back to stowed)
+            if !self.algae && self.ascore > 0.0 && matches!(self.pose, Pose5940::Net | Pose5940::Processor) {
+                if self.ascore > 0.5 { self.pose = Pose5940::Stow; self.ascore = 0.0; }
+            }
+            if !self.algae && matches!(self.pose, Pose5940::AlgaeHold | Pose5940::PostAlgae(_)) { self.pose = Pose5940::Stow; }
+        }
         // the rollers: intake, indexer, end effector (+: CORAL out of its mouth; ALGAE in)
         let (mut intake_w, mut index_w, mut ee_w) = (0.0f32, 0.0f32, 0.0f32);
-        if c.score && self.eject <= 0.0 { self.eject = EJECT_T; }
-        if self.eject > 0.0 {
+        if c.score && self.eject <= 0.0 && algae_duty.is_none() { self.eject = EJECT_T; }
+        if let Some(duty) = algae_duty {
+            // (the one motor: the CORAL wheels turn with the ALGAE wheels, idle)
+            ee_w = duty * CORAL_FULL;
+            // (holding an ALGAE it can still take a CORAL into its indexer (IDLE_HAS_ALGAE), where it
+            // waits)
+            if c.intake && !c.algae_mode && self.algae && !self.indexed { intake_w = 4.0; index_w = 3.0; }
+        } else if self.eject > 0.0 {
             self.eject -= io.dt;
             ee_w = 3.0;
             // (let go: once it's out of the end effector it's gone, not still held for the sensor's
@@ -163,14 +282,18 @@ impl Brain for Taiyaki {
         }
         // (a CORAL in the indexer that hasn't reached the end effector in a second and a half is
         // jammed)
-        if self.indexed && !self.coral && self.clear <= 0.0 { self.jam += io.dt; } else { self.jam = 0.0; }
+        if self.indexed && !self.coral && self.clear <= 0.0 && algae_duty.is_none() { self.jam += io.dt; } else { self.jam = 0.0; }
         if self.jam > JAM_T { self.jam = 0.0; self.clear = 0.25; }
         if self.pose == Pose5940::Intake && (!c.intake || self.coral) && self.clear <= 0.0 { self.pose = Pose5940::Stow; }
+        // (holding an ALGAE, taking a CORAL into the indexer, the intake goes down; the end effector
+        // stays as it is)
+        let take = algae_duty.is_some() && self.algae && c.intake && !c.algae_mode && !self.indexed;
         if !self.coral && self.eject <= 0.0 && matches!(self.pose, Pose5940::Level(_)) {
             self.gone += io.dt;
             if self.gone > 0.3 && (io.reef_gap > 0.6 || self.gone > 4.0) { self.pose = Pose5940::Stow; }
         } else { self.gone = 0.0; }
-        let [i, mut h, mut p] = self.joints_for(self.pose);
+        let [mut i, mut h, mut p] = self.joints_for(self.pose);
+        if take { i = 0.0; }
         // (a CORAL in the end effector down at the tray stays down there, in the tray's walls,
         // while the robot's spinning: lifted out and flung, it would fly out)
         let hand = lift(HANDOFF, TRAY + CORAL_OR + 0.003);
@@ -204,12 +327,18 @@ impl Brain for Taiyaki {
         let across = io.has(Z_ACROSS, Kind::Coral) && !io.has(Z_HELD, Kind::Coral);
         io.spin("funnel_l", if across && index_w > 0.0 { -index_w * 0.8 } else { index_w });
         io.spin("ee", ee_w);
+        io.spin("algae", ee_w / CORAL_FULL * ALGAE_FULL);
+        if std::env::var("DBG5940").is_ok() { eprintln!("  algae {} seen {} {} pose {:?} ascore {:.2} h {:.2} q {:.0}", self.algae, io.has(Z_ALGAE, Kind::Algae), io.has(Z_ALGAE_HELD, Kind::Algae), self.pose, self.ascore, now, io.q("pivot").to_degrees()); }
     }
-    fn holding(&self) -> (bool, bool) { (self.coral, false) }
+    fn holding(&self) -> (bool, bool) { (self.coral, self.algae) }
     fn level(&self) -> u8 { self.level }
     fn wants_coral(&self) -> bool { !self.coral && !self.indexed }
     fn scores_back(&self) -> bool { true }
     fn standoff(&self) -> f32 {
+        // (for a REEF ALGAE, their pickup pose: the robot's middle 21.5 in out from the face (and, in
+        // their code, 15 in to the side of a BRANCH, the squish wheels being off to the side of its
+        // end effector: align() has no way to stand it off to the side))
+        if !self.coral && matches!(self.pose, Pose5940::AlgaeReef(_)) { return (21.5 * crate::field::IN - HALF - crate::robot::BUMPER_T).max(0.0); }
         // (its pivot is where it is: the robot stands off the face as far as puts the CORAL there)
         let (q, x, _) = level_aim(self.level);
         (x - held_at(q).0).max(0.0)
@@ -375,11 +504,16 @@ pub fn build() -> Build {
             // (round tube: a CORAL coming in a little crooked has its corner turned in off it)
             parts.push((Parent::Link(3), ColliderBuilder::capsule_x(0.245, 0.012).translation(Vector::new(0.175, 0.01, s * 0.107)).friction(0.15), None));
         }
-        // (the ALGAE squish wheels, 3 in, on its two arms, beside the CORAL's way)
-        for (x, y) in [(0.069f32, 0.186f32), (0.433, 0.135)] {
-            let c = Vector::new(x, y, -0.15);
-            parts.push((Parent::Link(3), cyl_z(0.04, 0.038, c), Some(("ee", roll(Vector::Z, c, 0.038, 1500.0).travel(0.03)))));
+        // (the ALGAE squish wheels, 3 in, a pair at the end of each of its two arms (one by the pivot,
+        // one at the head), beside the CORAL's way: they turn against each other, an ALGAE between
+        // them pulled in toward the frame (on the motor's other side, 6.66:1); sprung by their squish)
+        for (x, y, axis) in [(0.069f32, 0.186f32, -1.0f32), (0.433, 0.135, 1.0)] {
+            let c = Vector::new(x, y, ALGAE_AT[2]);
+            let press = (Vector::new(x, y, 0.0) - Vector::new(ALGAE_AT[0], ALGAE_AT[1], 0.0)).normalize();
+            parts.push((Parent::Link(3), cyl_z(0.05, 0.038, c), Some(("algae", roll(Vector::Z * axis, c, 0.038, 1500.0).press(press).travel(0.03)))));
         }
+        // (what an ALGAE pulled in between them seats against on the frame isn't modeled: a plate there
+        // caught a CORAL swung out to score. To recheck with the compliant ALGAE)
     }
     let zones = vec![
         Zone { on: Parent::Link(3), center: Vector::new(HELD[0], HELD[1] + 0.03, 0.0), half: Vector::new(0.04, 0.08, 0.04), ends: false },
@@ -389,6 +523,15 @@ pub fn build() -> Build {
         Zone { on: Parent::Chassis, center: Vector::new(0.2, cy, -0.135), half: Vector::new(0.18, 0.06, 0.065), ends: true },
         // (in all the way, against the stop: its middle within 3 cm of where it's held)
         Zone { on: Parent::Link(3), center: Vector::new(HELD[0], HELD[1], 0.0), half: Vector::new(0.04, 0.03, 0.04), ends: false },
+        // (the CANrange on the frame between the wheels, at y 0.06 looking out along +y: an ALGAE's
+        // surface within 10 cm of it, its middle within R + 10 cm; lost past R + 24 cm)
+        // (its cone wide enough to see one off to the side of it, as one on the REEF is)
+        Zone { on: Parent::Link(3), center: Vector::new(ALGAE_AT[0], ALGAE_AT[1] - 0.02, ALGAE_AT[2]), half: Vector::new(0.08, 0.04, 0.12), ends: false },
+        Zone { on: Parent::Link(3), center: Vector::new(ALGAE_AT[0], ALGAE_AT[1] + 0.04, ALGAE_AT[2]), half: Vector::new(0.14, 0.12, 0.2), ends: false },
+        // (reaching out for one on the REEF (the end effector at -39°), where one a level up, or down,
+        // would be: 0.4 m straight up or down from where it reaches)
+        Zone { on: Parent::Link(3), center: Vector::new(0.58, 0.05, 0.0), half: Vector::new(0.15, 0.15, 0.2), ends: false },
+        Zone { on: Parent::Link(3), center: Vector::new(0.04, 0.65, 0.0), half: Vector::new(0.15, 0.15, 0.2), ends: false },
     ];
     Build {
         team: "5940",
@@ -401,6 +544,6 @@ pub fn build() -> Build {
         joints,
         parts,
         zones,
-        brain: Box::new(Taiyaki { pose: Pose5940::Stow, level: 4, eject: 0.0, coral: false, indexed: false, gone: 0.0, deb: [0.0; 2], jam: 0.0, clear: 0.0, unseated: 0.0 }),
+        brain: Box::new(Taiyaki { pose: Pose5940::Stow, level: 4, eject: 0.0, coral: false, indexed: false, gone: 0.0, deb: [0.0; 2], jam: 0.0, clear: 0.0, unseated: 0.0, algae: false, adeb: 0.0, ascore: 0.0 }),
     }
 }
