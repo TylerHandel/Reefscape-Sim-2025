@@ -1,14 +1,31 @@
-# A release: push a version tag (v1.2.3) and this builds the app for Windows and Linux, packages each
-# with Velopack (a Setup.exe and a portable zip for Windows, an AppImage for Linux, with the update
-# feeds), and publishes them as the tag's GitHub release. See README.md, "Cutting a release".
+# A release on every push to main, and on every version tag (v1.2.3): this builds the app for Windows
+# and Linux, packages each with Velopack (a Setup.exe and a portable zip for Windows, an AppImage for
+# Linux, with the update feeds), and publishes them as a GitHub release. Installed copies find it
+# when they next start, download it in the background and install it the start after. See
+# README.md, "Releases".
+#
+# Versions only go up (Velopack updates to a higher version only):
+#   - a push to main is released as the next patch after the highest vX.Y.Z tag there is (v0.1.0 ->
+#     0.1.1 -> 0.1.2 ...), or as the workspace Cargo.toml's version if that's higher (set it to
+#     0.2.0 and the next push to main is 0.2.0, then 0.2.1 ...). The workflow creates its tag.
+#   - a pushed tag is released as its version, which must be higher than every other release tag.
+#     (A tag with a suffix, v0.2.0-beta.1, makes a pre-release, which installed copies don't take.)
+# A commit whose message has [skip release] (or [skip ci]) isn't released.
 name: Release
 
 on:
   push:
+    branches: [main]
     tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+# (main's releases one after another, the latest push last; each tag on its own)
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   RUST_TOOLCHAIN: "1.100.0"
@@ -20,8 +37,63 @@ env:
   PACK_TITLE: REEFSCAPE sim
 
 jobs:
+  version:
+    name: Version
+    if: >-
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+      && !contains(github.event.head_commit.message, '[skip release]')
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      create_tag: ${{ steps.v.outputs.create_tag }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Work out the version
+        id: v
+        run: |
+          stable() { git tag -l 'v*' | sed 's/^v//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true; }
+          # (a is higher than b)
+          higher() { [[ "$1" != "$2" && "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" == "$1" ]]; }
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            v="${GITHUB_REF_NAME#v}"
+            [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "::error::tag $GITHUB_REF_NAME is not vX.Y.Z"; exit 1; }
+            top=$(stable | grep -vxF "$v" | sort -V | tail -n 1 || true)
+            if [[ -n "$top" ]] && ! higher "$v" "$top"; then
+              echo "::error::$GITHUB_REF_NAME is not higher than v$top, the highest release tag: installed copies would never update to it"; exit 1
+            fi
+            echo "version=$v" >> "$GITHUB_OUTPUT"; echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"; echo "create_tag=false" >> "$GITHUB_OUTPUT"
+          else
+            base=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+            [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::the workspace version '$base' is not X.Y.Z"; exit 1; }
+            top=$(stable | sort -V | tail -n 1)
+            if [[ -z "$top" ]] || higher "$base" "$top"; then v="$base"; else IFS=. read -r a b c <<< "$top"; v="$a.$b.$((c + 1))"; fi
+            echo "version=$v" >> "$GITHUB_OUTPUT"; echo "tag=v$v" >> "$GITHUB_OUTPUT"; echo "create_tag=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Releasing $v (highest release tag so far: ${top:-none})"
+
+  test:
+    name: Test the sim
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust ${{ env.RUST_TOOLCHAIN }}
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: linux-release-sim
+      - run: cargo test --release --locked -p sim
+
   pack:
     name: Pack (${{ matrix.channel }})
+    needs: version
     strategy:
       fail-fast: true
       matrix:
@@ -35,16 +107,13 @@ jobs:
             exe: reefscape-sim
             icon: packaging/icon.png
     runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Version from the tag
-        run: |
-          v="${GITHUB_REF_NAME#v}"
-          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "::error::tag $GITHUB_REF_NAME is not vX.Y.Z"; exit 1; }
-          echo "VERSION=$v" >> "$GITHUB_ENV"
       - name: System libraries (Bevy; mksquashfs for the AppImage)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-dev squashfs-tools
@@ -53,7 +122,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: release-${{ matrix.channel }}
-      - name: Build the app (release, with Velopack's hooks)
+      # (REEF_VERSION: the version the game shows; Velopack reads its own from the package)
+      - name: Build the app (release, with Velopack's hooks and updater)
+        env:
+          REEF_VERSION: ${{ needs.version.outputs.version }}
         run: cargo build --release --locked -p app --features velopack
       - name: Stage the files to ship
         run: |
@@ -90,34 +162,70 @@ jobs:
 
   publish:
     name: Publish the GitHub release
-    needs: pack
+    needs: [version, test, pack]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: ${{ needs.version.outputs.tag }}
+      CREATE_TAG: ${{ needs.version.outputs.create_tag }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      # (another release may have been published while this one was built: it's only published if
+      # it's still the highest, so the update feed never goes backwards)
+      - name: Still the highest version?
+        id: check
+        run: |
+          git fetch --tags --force origin
+          top=$(git tag -l 'v*' | sed 's/^v//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | grep -vxF "$VERSION" | sort -V | tail -n 1 || true)
+          if [[ -n "$top" && "$(printf '%s\n%s\n' "$VERSION" "$top" | sort -V | tail -n 1)" != "$VERSION" ]]; then
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then echo "::error::v$top was released meanwhile: $TAG is no longer the highest"; exit 1; fi
+            echo "::notice::v$top was released meanwhile; $VERSION is skipped"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [[ "$CREATE_TAG" == true ]] && git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::notice::$TAG exists already; skipped"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
+      # (a push to main: its tag, on the commit that was built. Pushed with the workflow's token,
+      # so it doesn't start this workflow again)
+      - name: Tag the commit
+        if: steps.check.outputs.go == 'true' && env.CREATE_TAG == 'true'
+        run: |
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: steps.check.outputs.go == 'true'
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
       - name: Velopack (vpk ${{ env.VPK_VERSION }})
+        if: steps.check.outputs.go == 'true'
         run: dotnet tool install -g vpk --version "$VPK_VERSION"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.check.outputs.go == 'true'
         with:
           pattern: releases-*
           path: artifacts
       # (each channel uploaded on its own, merged into the one release: its installer, its full
       # package, its delta from the last release and its update feed)
       - name: Upload to the release
+        if: steps.check.outputs.go == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           pre=()
-          [[ "$GITHUB_REF_NAME" == *-* ]] && pre=(--pre)
+          [[ "$TAG" == *-* ]] && pre=(--pre)
           # (a draft with the Windows files, then the Linux files merged in and the release published)
           for ch in win linux; do
             publish=()
             [[ "$ch" == linux ]] && publish=(--publish)
             vpk upload github --repoUrl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --token "$GITHUB_TOKEN" \
-              --outputDir "artifacts/releases-$ch" --channel "$ch" --tag "$GITHUB_REF_NAME" \
-              --releaseName "$PACK_TITLE $GITHUB_REF_NAME" --merge "${publish[@]}" "${pre[@]}"
+              --outputDir "artifacts/releases-$ch" --channel "$ch" --tag "$TAG" \
+              --releaseName "$PACK_TITLE $TAG" --merge "${publish[@]}" "${pre[@]}"
           done

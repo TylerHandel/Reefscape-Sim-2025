@@ -68,17 +68,7 @@ fn spawn(mut commands: Commands, sim: Res<Sim>, mut meshes: ResMut<Assets<Mesh>>
         Transform::from_xyz(3.0, 12.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
         bevy::light::CascadeShadowConfigBuilder { maximum_distance: 40.0, ..default() }.build(),
     ));
-    // the carpet and the arena floor round it
-    let carpet = mat(&mut mats, Color::srgb(0.36, 0.37, 0.4), 0.95, 0.0);
-    commands.spawn((Mesh3d(meshes.add(Plane3d::new(Vec3::Y, Vec2::new(sim::field::HL, sim::field::HW)))), MeshMaterial3d(carpet), Transform::from_xyz(0.0, 0.001, 0.0)));
-    let floor = mat(&mut mats, Color::srgb(0.12, 0.12, 0.13), 0.9, 0.0);
-    commands.spawn((Mesh3d(meshes.add(Plane3d::new(Vec3::Y, Vec2::new(30.0, 20.0)))), MeshMaterial3d(floor), Transform::from_xyz(0.0, -0.002, 0.0)));
-    // the field's lines: the ROBOT STARTING LINES, the REEF ZONES' tape round each REEF
-    let tape = mat(&mut mats, Color::srgb(0.06, 0.06, 0.06), 0.9, 0.0);
-    for a in [Alliance::Blue, Alliance::Red] {
-        let (x, _) = a.fw(sim::field::START_FX, 0.0);
-        commands.spawn((Mesh3d(meshes.add(Cuboid::new(0.05, 0.002, sim::field::W))), MeshMaterial3d(tape.clone()), Transform::from_xyz(x, 0.003, 0.0)));
-    }
+    // (the carpet, its tape and the arena floor round it: look/floor.rs)
     let structure = mat(&mut mats, Color::srgb(0.55, 0.56, 0.58), 0.5, 0.3);
     let steel = mat(&mut mats, Color::srgb(0.75, 0.62, 0.82), 0.35, 0.6);
     let net = mats.add(StandardMaterial { base_color: Color::srgba(0.1, 0.1, 0.1, 0.55), alpha_mode: AlphaMode::Blend, double_sided: true, cull_mode: None, ..default() });

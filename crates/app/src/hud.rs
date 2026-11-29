@@ -1,6 +1,6 @@
 //! The HUD: a scoreboard at the top (each alliance's score and how it's made up: CORAL on each level,
 //! ALGAE in the NET and the PROCESSOR, LEAVE and BARGE points; the period and the time left in it),
-//! your robot at the bottom left (which one, the others F1-F4 picks, its mode, the level it's set to
+//! your robot at the bottom left (which one, its mode, the level it's set to
 //! and what it holds), and a banner before the match (Enter / START begins it) and after it (the
 //! result; Enter / START plays again).
 
@@ -21,9 +21,6 @@ impl Plugin for HudPlugin {
 /// a piece of text the HUD keeps up to date
 #[derive(Component, Clone, Copy, PartialEq)]
 enum Slot { Score(usize), Breakdown(usize), Phase, Clock, Robot, State, Banner }
-/// one of the robot picks (F1-F4), lit when it's yours
-#[derive(Component)]
-struct Pick(usize);
 #[derive(Component)]
 struct BannerBox;
 
@@ -37,7 +34,7 @@ fn font(size: f32) -> TextFont { TextFont { font_size: bevy::text::FontSize::Px(
 
 fn spawn(mut commands: Commands) {
     // the scoreboard, top center: blue, the clock, red
-    commands.spawn(Node { position_type: PositionType::Absolute, top: px(10.0), width: percent(100.0), justify_content: JustifyContent::Center, ..default() }).with_children(|bar| {
+    commands.spawn((Node { position_type: PositionType::Absolute, top: px(10.0), width: percent(100.0), justify_content: JustifyContent::Center, ..default() }, crate::shell::HudRoot)).with_children(|bar| {
         bar.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Stretch, column_gap: px(4.0), ..default() }).with_children(|row| {
             side(row, 0);
             row.spawn((Node { flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::Center, padding: UiRect::axes(px(16.0), px(4.0)), min_width: px(130.0), border_radius: BorderRadius::all(px(6.0)), ..default() }, BackgroundColor(PANEL))).with_children(|c| {
@@ -48,18 +45,15 @@ fn spawn(mut commands: Commands) {
         });
     });
     // your robot, bottom left
-    commands.spawn((Node { position_type: PositionType::Absolute, bottom: px(12.0), left: px(12.0), flex_direction: FlexDirection::Column, row_gap: px(3.0), padding: UiRect::axes(px(12.0), px(8.0)), border_radius: BorderRadius::all(px(6.0)), ..default() }, BackgroundColor(PANEL))).with_children(|p| {
+    commands.spawn((Node { position_type: PositionType::Absolute, bottom: px(12.0), left: px(12.0), flex_direction: FlexDirection::Column, row_gap: px(3.0), padding: UiRect::axes(px(12.0), px(8.0)), border_radius: BorderRadius::all(px(6.0)), ..default() }, BackgroundColor(PANEL), crate::shell::HudRoot)).with_children(|p| {
         p.spawn((Text::new(""), font(20.0), TextColor(TEXT), Slot::Robot));
         p.spawn((Text::new(""), font(17.0), TextColor(TEXT), Slot::State));
         p.spawn((Text::new(""), font(14.0), TextColor(DIM))).with_children(|t| {
-            for (i, r) in sim::robots::ALL.iter().enumerate() {
-                t.spawn((TextSpan::new(format!("F{} {}   ", i + 1, r.0)), font(14.0), TextColor(DIM), Pick(i)));
-            }
-            t.spawn((TextSpan::new("Enter / START: start or restart"), font(14.0), TextColor(DIM)));
+            t.spawn((TextSpan::new("Enter / Menu: start or restart (hold Menu in a match)   Esc / View: pause"), font(14.0), TextColor(DIM)));
         });
     });
     // the banner, center: before the match and after it
-    commands.spawn((Node { position_type: PositionType::Absolute, top: percent(34.0), width: percent(100.0), justify_content: JustifyContent::Center, ..default() }, BannerBox)).with_children(|b| {
+    commands.spawn((Node { position_type: PositionType::Absolute, top: percent(34.0), width: percent(100.0), justify_content: JustifyContent::Center, ..default() }, BannerBox, crate::shell::HudRoot)).with_children(|b| {
         b.spawn((Node { padding: UiRect::axes(px(28.0), px(16.0)), border_radius: BorderRadius::all(px(8.0)), ..default() }, BackgroundColor(PANEL))).with_children(|b| {
             b.spawn((Text::new(""), font(28.0), TextColor(TEXT), TextLayout::justify(Justify::Center), Slot::Banner));
         });
@@ -77,7 +71,7 @@ fn side(row: &mut ChildSpawnerCommands, k: usize) {
 
 fn mmss(t: f32) -> String { let s = t.max(0.0).ceil() as i32; format!("{}:{:02}", s / 60, s % 60) }
 
-fn update(sim: Res<Sim>, you: Res<You>, modes: Res<Modes>, mut texts: Query<(&Slot, &mut Text, &mut TextColor)>, mut picks: Query<(&Pick, &mut TextColor), Without<Slot>>, mut banner: Query<&mut Node, With<BannerBox>>) {
+fn update(sim: Res<Sim>, you: Res<You>, modes: Res<Modes>, mut texts: Query<(&Slot, &mut Text, &mut TextColor)>, mut banner: Query<&mut Node, With<BannerBox>>) {
     let w = &sim.0;
     let s = &w.score;
     let (phase, left) = match w.phase {
@@ -135,8 +129,6 @@ fn update(sim: Res<Sim>, you: Res<You>, modes: Res<Modes>, mut texts: Query<(&Sl
         };
         if t.0 != text { t.0 = text; }
     }
-    let mine = r.and_then(|r| sim::robots::ALL.iter().position(|a| a.0 == r.team));
-    for (p, mut col) in &mut picks { col.0 = if Some(p.0) == mine { LIT } else { DIM }; }
     let show = matches!(w.phase, Phase::Pre | Phase::Done);
     for mut n in &mut banner { let d = if show { Display::Flex } else { Display::None }; if n.display != d { n.display = d; } }
 }
