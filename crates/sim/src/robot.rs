@@ -154,6 +154,9 @@ pub trait Brain: Send + Sync {
     fn scores_back(&self) -> bool { false }
     /// how far off a REEF face its bumpers sit to score (m)
     fn standoff(&self) -> f32 { 0.015 }
+    /// how far off a CORAL station its bumpers sit to take one from the chute (m): close, for one
+    /// that takes it in its top; back, for one that catches it in a ground intake
+    fn station_gap(&self) -> f32 { 0.03 }
 }
 
 /// How a robot is built: its frame, its drive, and its mechanisms (made by a team module)

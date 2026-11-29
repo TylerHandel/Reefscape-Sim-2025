@@ -94,6 +94,8 @@ const EJECT_T: f32 = 0.35;
 const SWING: f32 = 0.45;
 /// How long a CORAL can sit in the indexer before it counts as jammed
 const JAM_T: f32 = 2.0;
+/// The end effector's side guides: how far each stands off a CORAL held centered
+const GUIDE: f32 = 0.014;
 
 impl Taiyaki {
     /// intake angle, elevator height, pivot angle
@@ -272,6 +274,12 @@ pub fn build() -> Build {
             parts.push((Parent::Chassis, ColliderBuilder::cylinder(0.045, r).translation(c), Some(("feed", roll(Vector::Y * s, c, r, k).press(Vector::Z * s).travel(t)))));
         }
     }
+    // (clear lids over the indexer's sides, 3 cm over a CORAL lying in it: one turning round can't
+    // climb a wall and flip out; from the squish wheels back to the elevator. Open down the middle,
+    // where one from the station drops in)
+    for s in [1.0f32, -1.0] {
+        parts.push((Parent::Chassis, ColliderBuilder::cuboid(0.125, 0.004, 0.05).translation(Vector::new(0.125, TRAY + 2.0 * CORAL_OR + 0.03 + 0.004, s * 0.15)).friction(0.1), None));
+    }
     // (the bent polycarbonate tray on back to the robot's back: a slick floor (its front edge tucked
     // under the tray's, so a CORAL's end can't catch on it), low walls; the end effector's flex
     // wheel comes up through its slot)
@@ -310,19 +318,31 @@ pub fn build() -> Build {
         parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.006, (y1 - y0) / 2.0, 0.05).translation(Vector::new(px - 0.006, (y0 + y1) / 2.0, 0.0)), Some(("ee", plate))));
         let fl = 0.6f32;
         parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.006, 0.04, 0.05).position(Pose::from_parts(Vector::new(px - 0.006 - 0.04 * fl.sin(), y1 + 0.04 * fl.cos(), 0.0), Rotation::from_rotation_z(fl))), Some(("ee", plate))));
-        // (side guides at its inner end only, flared where it comes in: thin polycarbonate, so they
-        // bend out for a CORAL coming in a little crooked and press it straight; they keep it from
-        // twisting as the arm swings)
+        // (side guides at its inner end only, flared where it comes in: they keep it from twisting as
+        // the arm swings; the flare turns a CORAL coming in a little crooked straight)
         for s in [1.0f32, -1.0] {
             let (ya, yb) = (hy - 0.156, hy - 0.04);
-            let flex = Roller::belt(Vector::Y, 0.0, 900.0).press(Vector::Z * s).travel(0.02).grip(0.15);
-            parts.push((Parent::Link(3), ColliderBuilder::round_cuboid(0.046, (yb - ya) / 2.0 - 0.004, 0.0005, 0.0035).translation(Vector::new(hx + 0.01, (ya + yb) / 2.0, s * (CORAL_OR + 0.014))), Some(("guide", flex))));
-            let c = Vector::new(hx + 0.01, yb + 0.03 * fl.cos(), s * (CORAL_OR + 0.014 + 0.03 * fl.sin()));
-            parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.05, 0.03, 0.004).position(Pose::from_parts(c, Rotation::from_rotation_x(s * fl))), Some(("guide", flex))));
+            parts.push((Parent::Link(3), ColliderBuilder::round_cuboid(0.046, (yb - ya) / 2.0 - 0.004, 0.0005, 0.0035).translation(Vector::new(hx + 0.01, (ya + yb) / 2.0, s * (CORAL_OR + GUIDE))).friction(0.15), None));
+            // (the flare a wedge whose inner edge starts just inside the guide's face, so nothing
+            // square faces a CORAL coming in)
+            let zin = CORAL_OR + GUIDE - 0.004;
+            let mut wedge = Vec::new();
+            for x in [hx + 0.01 - 0.046, hx + 0.01 + 0.046] {
+                for (y, z) in [(yb - 0.012, zin - 0.002), (yb + 0.05, zin + 0.035), (yb - 0.012, zin + 0.006), (yb + 0.05, zin + 0.043)] { wedge.push(Vector::new(x, y, s * z)); }
+            }
+            parts.push((Parent::Link(3), ColliderBuilder::convex_hull(&wedge).unwrap().friction(0.15), None));
         }
         // (the hood's floor on the wheel's side, along the CORAL's inner part: at the handoff it lies
         // just under the tray's floor, through its slot; lifted, the CORAL rests on it and the wheel)
-        parts.push((Parent::Link(3), ColliderBuilder::round_cuboid(0.002, 0.066, 0.036, 0.004).translation(Vector::new(hx + CORAL_OR + 0.009 + 0.006, hy - 0.156 + 0.07, 0.0)).friction(0.3), None));
+        // (its end toward the mouth a ramp, a CORAL's end coming back riding up onto it)
+        {
+            let (t0, ya, yb) = (hx + CORAL_OR + 0.002, hy - 0.156, hy - 0.016);
+            let mut floor = Vec::new();
+            for z in [-0.055f32, 0.055] {
+                for (x, y) in [(t0, ya), (t0, yb - 0.035), (t0 + 0.009, yb), (t0 + 0.012, ya), (t0 + 0.012, yb)] { floor.push(Vector::new(x, y, z)); }
+            }
+            parts.push((Parent::Link(3), ColliderBuilder::convex_hull(&floor).unwrap().friction(0.3), None));
+        }
         // (the stop at its inner end)
         parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.07, 0.006, 0.05).translation(Vector::new(hx + 0.02, hy - 0.156, 0.0)), None));
         for s in [1.0f32, -1.0] {

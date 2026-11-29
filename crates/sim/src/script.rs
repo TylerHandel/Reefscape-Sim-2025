@@ -50,7 +50,7 @@ impl Script {
             "station" => {
                 let st = w.field.stations.iter().filter(|s| s.alliance == r.alliance).min_by(|a, b| (a.mid - p).length().total_cmp(&(b.mid - p).length())).copied().unwrap();
                 // (facing it, a robot's half-length off the face)
-                let spot = st.mid + st.out * (r.half_l + crate::robot::BUMPER_T + 0.03);
+                let spot = st.mid + st.out * (r.half_l + crate::robot::BUMPER_T + r.brain.station_gap());
                 face_yaw(&mut c, -st.out);
                 drive(&mut c, Vector::new(spot.x, 0.0, spot.z), 3.0);
                 c.intake = !holding;
