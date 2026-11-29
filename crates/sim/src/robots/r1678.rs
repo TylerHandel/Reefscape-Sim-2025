@@ -22,11 +22,13 @@
 //! elevator goes to 21.91 in (L2) or 37.91 in (L3), in to REEF_INTAKE (-100 deg); taken, lifted 2 in,
 //! and once backed off, to ALGAE_HOLD (-120 deg, 19.41 in). From the ground: the ground intake
 //! deployed (23 deg) at the back, its rollers in (8 V), the end effector down (-90 deg) at 2 in to be
-//! fed it, then to the hold. The NET: round the back to -218 deg at 30 in, up to 62.17 in, spat
-//! forward over the robot's front. The PROCESSOR: the ground intake clear (40 deg), the end effector
-//! down (-90 deg, 2 in), the intake to 70 deg; spat out the back with the intake's rollers out (-5 V).
-//! Where the ALGAE sits in the end effector, and the rollers and plate holding it, are a heuristic:
-//! on the claw's other side from a CORAL, out past the arm, where their angles and heights put it.
+//! fed it, then (once the end effector's at its hold) the ground intake stowed. The NET: round the
+//! back to -218 deg at 30 in, up to 62.17 in, spat forward over the robot's front. The PROCESSOR: the
+//! ground intake clear (40 deg), the end effector down (-90 deg, 2 in), the intake to 70 deg; spat out
+//! the back with the intake's rollers out (-5 V).
+//! The end effector's ALGAE side is their CAD's (see `claw`): a C-shaped mouth on its other side from
+//! a CORAL, a shaft of 3 in wheels at its lower lip and a bar at its upper one. The CAD's end effector
+//! is at their 60 deg (it puts the ALGAE's seat at the REEF's ALGAE at their heights).
 
 use rapier3d::prelude::*;
 use rapier3d::math::{Pose, Rotation, Vector};
@@ -49,9 +51,11 @@ const STAGE: f32 = 0.72;
 /// out past the claw (where their code's angles and heights put it: at their elevator heights, 140°
 /// puts its end on L4's post from where they stand off, 100.75° just over L2's and L3's tips)
 const HELD: [f32; 2] = [0.316, 0.25];
-/// their ALGAE intake's pivot (their code's: 0.303 m back of the middle, 0.178 m up) and its arm
+/// their ALGAE intake's pivot (their code's: 0.303 m back of the middle, 0.178 m up), its arms out
+/// to its roller (their CAD's: 0.452 m; their code's sim takes 16.5 in) and the roller (a 1.6 in tube)
 const ALGAE_PIVOT: [f32; 2] = [-0.303, 0.178];
-const ALGAE_ARM: f32 = 16.5 * 0.0254;
+const ALGAE_ARM: f32 = 0.452;
+const ALGAE_ROLLER_R: f32 = 0.020;
 /// how much of a CORAL the claw takes, from its inner end
 const CLAW: f32 = 0.16;
 /// the indexer's floor (their CAD's is 0.148, level with the frame rails' tops; here 5 mm over the
@@ -96,7 +100,7 @@ const DEPLOY_PROC: f32 = 70.0;
 /// their end effector's ALGAE volts (+: in): taking one (12 V, from the REEF and fed from the ground),
 /// holding it (1 V), the NET (-9 V), the PROCESSOR (-3 V); the ALGAE rollers' (on the same motor
 /// as the CORAL's, 6:1, 3 in wheels: 4 m/s at 12 V); and the ground intake's rollers (8 V in, -5 V out:
-/// 18:12 off a Kraken X60, about 12.5 m/s at 12 V)
+/// 18:12 off a Kraken X60, its 1.6 in roller about 8.4 m/s at 12 V)
 const EE_ALGAE_IN: f32 = 12.0;
 const EE_ALGAE_HOLD: f32 = 1.0;
 const EE_ALGAE_NET: f32 = -9.0;
@@ -104,17 +108,45 @@ const EE_ALGAE_PROC: f32 = -3.0;
 const EE_ALGAE_FULL: f32 = 4.0;
 const ROLLERS_IN: f32 = 8.0;
 const ROLLERS_OUT: f32 = -5.0;
-const ROLLERS_FULL: f32 = 12.5;
+const ROLLERS_FULL: f32 = 8.4;
 /// how long a NET or PROCESSOR score runs (their 0.3 s and 0.5 s)
 const NET_T: f32 = 0.3;
 const PROC_T: f32 = 0.5;
-/// where an ALGAE sits in the end effector (its frame): on its other side from a CORAL, out past
-/// the arm's end (a heuristic: their angles and heights put a held one there: at the REEF's heights
-/// with the end effector at -100 deg, and at the ground intake's top at -90 deg and 2 in)
-const ALGAE_AT: [f32; 2] = [0.20, -0.48];
-/// how far off a REEF face the bumpers stand to take its ALGAE (theirs: the end effector at 32 in
-/// from the REEF's middle, about at the face): the ALGAE's seat a little out past where it rests
-const ALGAE_STANDOFF: f32 = 0.02;
+/// The end effector's ALGAE side, from their CAD (End Effector, "Rembrandts style"), in the end
+/// effector's frame: the CAD has it at their 60 deg (holding a CORAL: at their REEF heights, -100 deg
+/// then puts the ALGAE's seat at the REEF's two ALGAE, within 1.3 cm; at -90 deg and 2 in, just
+/// over the ground intake's roller deployed at 23 deg and under it at 70 deg; at -218 deg over the
+/// robot, its mouth up and forward). Its parts lie along the claw's wheel shaft (`SHAFT` from the
+/// arm), out of its mouth (-n) and across the robot (z): `claw(d, n, z)`
+const SHAFT: f32 = 12.0 * std::f32::consts::PI / 180.0;
+fn claw(d: f32, n: f32, z: f32) -> Vector {
+    let (c, s) = (SHAFT.cos(), SHAFT.sin());
+    Vector::new(d * c - n * s, d * s + n * c, z)
+}
+/// the ALGAE wheels (3 in, 40A) on their shaft: the first's d, the shaft's n and z, the second's d
+/// further on
+const WHEELS: [f32; 3] = [0.050, -0.170, -0.019];
+const WHEEL_GAP: f32 = 0.200;
+const ALGAE_WHEEL_R: f32 = 1.5 * 0.0254;
+/// their shaft's spacer tube, between the wheels
+const HUB_R: f32 = 0.0143;
+/// the bars across the plates' ends (n, z): the far one, the ALGAE's other side; the near one
+const BAR_FAR: (f32, f32) = (-0.183, 0.297);
+const BAR_NEAR: (f32, f32) = (0.005, 0.234);
+/// where the ALGAE sits in the mouth (d, n), and how far across (z): squeezed in between the wheels
+/// and the far bar (a C smaller than it: just touching both it would sit 13 cm further out, at
+/// n -0.33, held by nothing), against the plates' arms. Put there at -90 deg it stays, but here
+/// it's lost swinging up to the hold: every part holding it is narrow (1 in wheels, a 1 1/8 in tube,
+/// a 7/8 in bar, plates' edges), and the soft ALGAE (algae.rs) carries its air's pressure only over
+/// a part's own width, so they grip it weakly. Nor can the wheels reach a REEF ALGAE at their
+/// -100 deg (2-4 cm short with the bumpers on the REEF's base). Its ALGAE scenes don't pass yet
+const ALGAE_SEAT: [f32; 2] = [0.150, -0.200];
+const ALGAE_Z: f32 = 0.136;
+fn algae_at() -> Vector { claw(ALGAE_SEAT[0], ALGAE_SEAT[1], ALGAE_Z) }
+/// how far off a REEF face the bumpers stand to take its ALGAE: theirs drives to 32 in + 12.5 in +
+/// 10 cm from the REEF's middle (FieldLayout, SuperstructureConstants), 6 cm into the face; here
+/// against it (its base stops the bumpers there)
+const ALGAE_STANDOFF: f32 = 0.0;
 /// how high the elevator lifts the claw clear of the tray at a CORAL STATION
 const STATION_H: f32 = 0.65;
 
@@ -125,7 +157,9 @@ pub struct Citrus { pose: Pose1678, level: u8, eject: f32, out: f32, spit: bool,
     /// an ALGAE in the end effector (its algae beam break); how long since it was taken; scoring one
     algae: bool, adeb: f32, since: f32, ascore: f32,
     /// (reaching for a REEF ALGAE: whether it's already gone a level up or down for one it saw there)
-    switched: bool }
+    switched: bool,
+    /// (one just taken off the ground: the ground intake stays deployed till it's up at its hold)
+    lifting: bool }
 
 /// their algae beam break's debounce (0.09 s)
 fn debounce_algae(now: bool, was: bool, t: &mut f32, dt: f32) -> bool {
@@ -260,7 +294,7 @@ impl Brain for Citrus {
         if let Pose1678::AlgaeReef(high) = self.pose {
             let at = io.q("stage") + io.q("carriage");
             // (once it's there: the elevator at the level's height, the robot in at the face)
-            let there = (at - if high { L3_ALGAE } else { L2_ALGAE } * IN).abs() < 0.03 && io.reef_gap < ALGAE_STANDOFF + 0.04;
+            let there = (at - (if high { L3_ALGAE } else { L2_ALGAE }) * IN).abs() < 0.03 && io.reef_gap < ALGAE_STANDOFF + 0.04;
             if !self.algae && !self.switched && there && !io.has(Z_ALGAE, Kind::Algae) {
                 if !high && io.has(Z_ALGAE_UP, Kind::Algae) { self.pose = Pose1678::AlgaeReef(true); self.switched = true; }
                 if high && io.has(Z_ALGAE_DOWN, Kind::Algae) { self.pose = Pose1678::AlgaeReef(false); self.switched = true; }
@@ -273,6 +307,7 @@ impl Brain for Citrus {
         // from the ground straight to its hold)
         if self.algae {
             if matches!(self.pose, Pose1678::AlgaeReef(_)) && io.reef_gap > 0.6 { self.pose = Pose1678::AlgaeHold; }
+            if self.pose == Pose1678::AlgaeGround { self.lifting = true; }
             if self.pose == Pose1678::AlgaeGround || self.pose == Pose1678::Stow { self.pose = Pose1678::AlgaeHold; }
         }
         let algae_pose = matches!(self.pose, Pose1678::AlgaeReef(_) | Pose1678::AlgaeGround | Pose1678::AlgaeHold | Pose1678::Net | Pose1678::Processor) && !self.coral;
@@ -419,6 +454,7 @@ impl Brain for Citrus {
         if let Some(v) = ee_algae { ee_w = -v / 6.0 * EE_IN; }
         io.spin("ee", ee_w);
         io.spin("ee_algae", -ee_w / EE_IN * 6.0 / 12.0 * EE_ALGAE_FULL);
+        io.spin("ee_algae_hub", -ee_w / EE_IN * 6.0 / 12.0 * EE_ALGAE_FULL * HUB_R / ALGAE_WHEEL_R);
         // (their ALGAE intake out over the bumper at L1 (55°), its rollers running softly out along their
         // tops, out till the robot's backed off the REEF, as their code keeps it, so a CORAL let out
         // onto it is laid into the trough. Here one let out at L1 falls clear of it into the trough)
@@ -428,8 +464,12 @@ impl Brain for Citrus {
         if !out { self.l1 = -1.0; }
         // (the ALGAE: deployed to take one off the ground; at the PROCESSOR clear (40 deg) while the end
         // effector comes down, then 70)
+        if self.lifting && (self.pose != Pose1678::AlgaeHold || ((io.q("pivot") - ALGAE_HOLD_Q * d).abs() < 3.0 * d && (io.q("stage") + io.q("carriage") - ALGAE_HOLD_H * IN).abs() < 0.01)) { self.lifting = false; }
         let deploy = match self.pose {
             Pose1678::AlgaeGround if !self.algae => Some(DEPLOY),
+            // (as their algaeIntakeToHold does: the end effector up to its hold first, then the
+            // ground intake stowed: stowed at once it swings up through the ALGAE)
+            Pose1678::AlgaeHold if self.lifting => Some(DEPLOY),
             Pose1678::Processor => Some(if (io.q("pivot") - PROC_Q * d).abs() > 5.0 * d { DEPLOY_CLEAR } else { DEPLOY_PROC }),
             _ => None,
         };
@@ -624,25 +664,54 @@ pub fn build() -> Build {
         // (the stop at its inner end, across the whole of its end: a corner of its end past the
         // stop's edge, it twists round the stop out of the claw)
         parts.push((Parent::Link(3), ColliderBuilder::cuboid(CORAL_OR + 0.02, 0.006, CORAL_OR + 0.02).translation(Vector::new(hx, ya - 0.006, 0.0)), None));
-        // (the ALGAE side (a heuristic: their CAD's end effector has 3 in wheels and a wide plate on it):
-        // two rollers across it, either side of where an ALGAE sits, turning against each other to pull
-        // it in against a plate between them; on the CORAL wheels' motor, 6:1, 3 in)
-        let (ax, ay) = (ALGAE_AT[0], ALGAE_AT[1]);
-        let rr = 0.038;
-        for (sx, axis) in [(1.0f32, -1.0f32), (-1.0, 1.0)] {
-            let a = 60.0f32.to_radians();
-            let c = Vector::new(ax + sx * (crate::pieces::ALGAE_R + rr) * a.sin(), ay + (crate::pieces::ALGAE_R + rr) * a.cos(), 0.0);
-            let press = Vector::new(sx * a.sin(), a.cos(), 0.0);
-            parts.push((Parent::Link(3), cyl_z(0.15, rr, c), Some(("ee_algae", roll(Vector::Z * axis, c, rr, 2500.0).press(press).travel(0.025)))));
+        // (the ALGAE side, from their CAD (End Effector, "Rembrandts style"; the photo of their robot
+        // shows the same): the end effector's mouth on its other side from a CORAL, a C of two plates
+        // whose ends hold the ALGAE between them: at one end a shaft along the claw (`SHAFT`) with
+        // a 3 in 40A wheel at each plate, on the CORAL wheels' motor at 6:1; at the other a 7/8 in
+        // bar between the plates. The ALGAE sits in the mouth, bulging out of it, squeezed across
+        // between the wheels and the bar; the wheels running in roll it deeper in, against the bar)
+        let along = claw(1.0, 0.0, 0.0);
+        let turn = Rotation::from_rotation_z(SHAFT - std::f32::consts::FRAC_PI_2);
+        // (the wheels: their tread gives toward the ALGAE's middle in its seat)
+        let (wn, wz) = (WHEELS[1], WHEELS[2]);
+        let press = (claw(0.0, wn - ALGAE_SEAT[1], 0.0) + Vector::new(0.0, 0.0, wz - ALGAE_Z)).normalize();
+        for d in [WHEELS[0], WHEELS[0] + WHEEL_GAP] {
+            let c = claw(d, wn, wz);
+            parts.push((Parent::Link(3), ColliderBuilder::cylinder(0.0127, ALGAE_WHEEL_R).position(Pose::from_parts(c, turn)), Some(("ee_algae", roll(-along, c, ALGAE_WHEEL_R, 3000.0).press(press).travel(0.02)))));
         }
-        parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.12, 0.006, 0.15).translation(Vector::new(ax, ay + crate::pieces::ALGAE_R + 0.011, 0.0)), None));
+        // (their shaft between them, a 1/2 in hex in a 1 1/8 in spacer tube: what the ALGAE rests on
+        // between the wheels, which stand out of it into the ALGAE)
+        // (turning with them: an ALGAE wrapped round it is driven by it too, its surface slower)
+        let c = claw(WHEELS[0] + WHEEL_GAP / 2.0, wn, wz);
+        parts.push((Parent::Link(3), ColliderBuilder::cylinder(WHEEL_GAP / 2.0 - 0.0127, HUB_R).position(Pose::from_parts(c, turn)), Some(("ee_algae_hub", roll(-along, c, HUB_R, 0.0).grip(1.0)))));
+        // (the bars across the plates' ends, along the claw: the far one the ALGAE's other side)
+        for (n, z) in [BAR_FAR, BAR_NEAR] {
+            parts.push((Parent::Link(3), ColliderBuilder::round_cuboid(0.112, 0.0085, 0.0080, 0.003).position(Pose::from_parts(claw(WHEELS[0] + WHEEL_GAP / 2.0, n, z), turn * Rotation::from_rotation_z(std::f32::consts::FRAC_PI_2))).friction(0.6), None));
+        }
+        // (the mouth's back, between the plates: the end effector's side plate, up to the near bar.
+        // Here only on the ALGAE's side of the claw (n under 0, d short of the far plate): the claw
+        // holding a CORAL here (a heuristic, not the CAD's) has its CORAL's inner end there)
+        parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.08, 0.004, 0.09).position(Pose::from_parts(claw(WHEELS[0] + 0.09, 0.027, 0.03), turn * Rotation::from_rotation_z(std::f32::consts::FRAC_PI_2))).friction(0.6), None));
+        // (the plates, either side of the ALGAE, outboard of the wheels: each a C, its bottom arm out
+        // round the wheels' shaft, its back, its top arm out to the far bar; the ALGAE's sides meet
+        // the arms' tips)
+        for d in [WHEELS[0] - 0.025, WHEELS[0] + WHEEL_GAP + 0.025] {
+            for (n0, n1, z0, z1) in [(wn - 0.02, -0.03f32, -0.06f32, 0.06f32), (-0.013, 0.07, 0.10, 0.245), (BAR_FAR.0 - 0.011, 0.042, 0.245, 0.32)] {
+                parts.push((Parent::Link(3), ColliderBuilder::round_cuboid(0.001, (n1 - n0) / 2.0 - 0.006, (z1 - z0) / 2.0 - 0.006, 0.006).position(Pose::from_parts(claw(d, (n0 + n1) / 2.0, (z0 + z1) / 2.0), turn * Rotation::from_rotation_z(std::f32::consts::FRAC_PI_2))).friction(0.6), None));
+            }
+        }
     }
     // their ALGAE intake (its frame: the robot's, from its pivot, level): a roller across the robot at
-    // its arms' ends (16.5 in out). Only a roller, which meets only the pieces: it reaches out over the
+    // its arms' ends. Only a roller, which meets only the pieces: it reaches out over the
     // REEF's trough at L1
     {
         let c = Vector::new(-ALGAE_ARM, 0.0, 0.0);
-        parts.push((Parent::Link(4), cyl_z(0.25, 0.03, c), Some(("algae", roll(Vector::Z, c, 0.03, 0.0)))));
+        // (its arms give, up, as their position loop lets them: pinching an ALGAE against the bumper it
+        // swings up a little rather than squeeze it out)
+        parts.push((Parent::Link(4), cyl_z(0.29, ALGAE_ROLLER_R, c), Some(("algae", roll(Vector::Z, c, ALGAE_ROLLER_R, 1500.0).press(Vector::Y).travel(0.06)))));
+        // (and on its pivot, across the robot, a row of 1.5 in rollers turning free: what an ALGAE fed
+        // into the end effector rests on, over the bumper)
+        parts.push((Parent::Link(4), cyl_z(0.33, 0.0185, Vector::ZERO).friction(0.05), None));
     }
     let zones = vec![
         // (held: only once it's in against the stop, square between the guides. One a little short of
@@ -657,10 +726,10 @@ pub fn build() -> Build {
         Zone { on: Parent::Chassis, center: Vector::new(-0.04, TRAY + 0.08, 0.0), half: Vector::new(0.16, 0.09, 0.12), ends: true },
         // (any of one still in the claw: its middle or an end)
         Zone { on: Parent::Link(3), center: Vector::new(HELD[0], HELD[1] - 0.15 + CLAW / 2.0, 0.0), half: Vector::new(0.05, CLAW / 2.0, 0.05), ends: true },
-        // (an ALGAE in, against the plate)
-        Zone { on: Parent::Link(3), center: Vector::new(ALGAE_AT[0], ALGAE_AT[1] + 0.02, 0.0), half: Vector::new(0.08, 0.05, 0.1), ends: false },
-        Zone { on: Parent::Link(3), center: Vector::new(ALGAE_AT[0] - 0.394, ALGAE_AT[1] - 0.07, 0.0), half: Vector::new(0.22, 0.2, 0.2), ends: false },
-        Zone { on: Parent::Link(3), center: Vector::new(ALGAE_AT[0] + 0.394, ALGAE_AT[1] + 0.07, 0.0), half: Vector::new(0.22, 0.2, 0.2), ends: false },
+        // (an ALGAE in its seat; and a level up or down, at the REEF)
+        Zone { on: Parent::Link(3), center: algae_at(), half: Vector::new(0.05, 0.05, 0.08), ends: false },
+        Zone { on: Parent::Link(3), center: algae_at() + Vector::new(-0.394, -0.07, 0.0), half: Vector::new(0.22, 0.2, 0.2), ends: false },
+        Zone { on: Parent::Link(3), center: algae_at() + Vector::new(0.394, 0.07, 0.0), half: Vector::new(0.22, 0.2, 0.2), ends: false },
     ];
     Build {
         team: "1678",
@@ -673,6 +742,6 @@ pub fn build() -> Build {
         joints,
         parts,
         zones,
-        brain: Box::new(Citrus { pose: Pose1678::Stow, level: 4, eject: 0.0, out: 0.0, spit: false, exhaust: 0.0, coral: false, indexed: false, deb: [0.0; 2], jam: 0.0, clear: 0.0, l1: -1.0, algae: false, adeb: 0.0, since: 0.0, ascore: 0.0, switched: false }),
+        brain: Box::new(Citrus { pose: Pose1678::Stow, level: 4, eject: 0.0, out: 0.0, spit: false, exhaust: 0.0, coral: false, indexed: false, deb: [0.0; 2], jam: 0.0, clear: 0.0, l1: -1.0, algae: false, adeb: 0.0, since: 0.0, ascore: 0.0, switched: false, lifting: false }),
     }
 }
