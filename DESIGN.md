@@ -7,9 +7,10 @@ moved by code, the robot isn't modeled right yet.
 
 ## Physics rules
 
-- **Game pieces** are rigid bodies: CORAL is a hollow PVC tube (4.5 in OD, 4 in ID, 11 7/8 in long,
-  ~0.65 kg), built from wall segments so a BRANCH really goes inside it; ALGAE is a 16.25 in rubber
-  ball (~0.68 kg), bouncy and grippy.
+- **Game pieces** are rigid bodies, an ALGAE's contacts soft: CORAL is a hollow PVC tube (4.5 in OD,
+  4 in ID, 11 7/8 in long, ~0.65 kg), built from wall segments so a BRANCH really goes inside it;
+  ALGAE is a 16.25 in rubber playground ball (~1.01 kg) inflated soft (~0.3 psi): it flattens where
+  it's pressed, its air its stiffness, its rubber losing some of each squash (crates/sim/src/algae.rs).
 - **Mechanisms** (elevator stages, arms, wrists, intake pivots, funnels) are bodies that follow their
   motors: each joint moves toward its target no faster than its motor and gearing allow, and its
   parts are colliders that pieces meet.

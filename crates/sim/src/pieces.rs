@@ -15,7 +15,9 @@ pub const CORAL_OR: f32 = 4.5 * IN / 2.0;
 pub const CORAL_IR: f32 = 4.0 * IN / 2.0;
 pub const CORAL_MASS: f32 = 0.65;
 pub const ALGAE_R: f32 = 16.25 * IN / 2.0;
-pub const ALGAE_MASS: f32 = 0.68;
+/// (2.231 lb: one ball weighed, Chief Delphi "All the REEFSCAPE resources" #20, Jan 2025; AndyMark
+/// ships it as 1134 g boxed)
+pub const ALGAE_MASS: f32 = 1.01;
 /// how many segments a CORAL's wall is made of
 const SEGMENTS: usize = 12;
 
