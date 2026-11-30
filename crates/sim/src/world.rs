@@ -78,6 +78,21 @@ impl World {
         // touching: Rapier's 2 cm default lets a square edge a piece is passing push on it from a
         // centimetre off, along the edge's normal: a wall where there's a gap)
         physics.integration_parameters.normalized_prediction_distance = std::env::var("PRED").ok().and_then(|v| v.parse().ok()).unwrap_or(0.02);
+        // (EXP_* knobs, for the stress scenes: examples/stress.rs)
+        {
+            let ip = &mut physics.integration_parameters;
+            let f = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok());
+            if let Some(v) = f("EXP_CNF") { ip.contact_softness.natural_frequency = v; }
+            if let Some(v) = f("EXP_CDR") { ip.contact_softness.damping_ratio = v; }
+            if let Some(v) = f("EXP_SNF") { ip.static_contact_softness.natural_frequency = v; }
+            if let Some(v) = f("EXP_SDR") { ip.static_contact_softness.damping_ratio = v; }
+            if let Some(v) = f("EXP_MCV") { ip.normalized_max_corrective_velocity = v; }
+            if let Some(v) = f("EXP_PGS") { ip.num_internal_pgs_iterations = v as usize; }
+            if let Some(v) = f("EXP_STAB") { ip.num_internal_stabilization_iterations = v as usize; }
+            if let Some(v) = f("EXP_CCD") { ip.max_ccd_substeps = v as usize; }
+            if let Some(v) = f("EXP_RECYC") { if v <= 0.0 { ip.contact_recycling = false; } else { ip.normalized_contact_recycle_distance = v; } }
+            if let Some(v) = f("EXP_WSJ") { ip.warmstart_joints = v > 0.0; }
+        }
         let field = Field::build(&mut physics, [true; 6]);
         let rollers = Rollers::default();
         let mut w = World { physics, rollers, soft: Default::default(), field, pieces: Vec::new(), scored: Vec::new(), robots: Vec::new(), hp: vec![HumanPlayer { supply: 29, wait: 0.0 }; 4], phase: Phase::Pre, clock: 0.0, time: 0.0, score: Score::default(), starts: Vec::new() };
@@ -175,7 +190,7 @@ impl World {
             r.facing.processor = self.field.processors.iter().find(|n| n.0 == r.alliance).map(|n| f.dot(n.2)).unwrap_or(0.0);
         }
         for p in &self.pieces { self.physics.bodies[p.body].reset_forces(false); }
-        for r in &mut self.robots { r.pre_step(&mut self.physics, &self.rollers, dt); }
+        for r in &mut self.robots { r.pre_step(&mut self.physics, &self.rollers, &self.pieces, &self.soft, dt); }
         self.human_players(dt);
         let balls: Vec<RigidBodyHandle> = self.pieces.iter().filter(|p| p.kind == Kind::Algae).map(|p| p.body).collect();
         self.soft.pre_step(&mut self.physics, &self.rollers, &balls);

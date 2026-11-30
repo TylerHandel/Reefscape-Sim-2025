@@ -8,6 +8,14 @@
 //! colliders on the links whose surfaces move (rollers.rs), compliant (their tread gives: a squeezed
 //! piece is pressed by a spring, not shoved out), and what the robot's code knows of the pieces is
 //! what its sensors see: zones on its links that report which pieces are in them.
+//!
+//! A kinematic link goes where it's put whatever's in the way, and a light piece between a heavy
+//! chassis and a wall is more than the solver can hold out in a step: a piece pinned against the
+//! field (or, by a mechanism, against its own chassis, or between two robots) would be driven
+//! through. So before each step a robot finds the pieces it's pressing against something that
+//! doesn't give (Robot::pins), and stops as it would against the wall itself: its chassis no
+//! faster into them than the room left (Robot::pin), and a mechanism's joints stalled where they'd
+//! drive a part further in, as its motors would.
 
 use rapier3d::prelude::*;
 use rapier3d::math::{Pose, Rotation, Vector};
@@ -91,6 +99,37 @@ impl Joint {
         }
     }
 }
+
+/// A piece pinned against something that doesn't give, where a part of a robot presses it (Robot::pins)
+#[derive(Debug, Clone, Copy)]
+struct Pin { link: Option<usize>, point: Vector, n: Vector, room: f32, anvil_chassis: bool, floor: bool, other: Option<(RigidBodyHandle, Vector)> }
+
+/// how nearly a part must press a piece straight at what it's against for it to be pinned there (the
+/// cosine of the angle between them): past about 25 degrees, a CORAL rolls or slides out along it
+/// (the carpet's grip on PVC, about 0.5, is tan 27 degrees); an ALGAE's rubber grips harder (1.0:
+/// 45 degrees)
+const PIN_COS: [f32; 2] = [0.9, 0.7];
+
+/// how far a mechanism may press a part into a pinned piece before its joints stall (m: as the stall
+/// after the step, Robot::stall, has it)
+const PIN_TOL: f32 = 0.012;
+/// how far the chassis may drive its frame or bumpers into one before it stops (m): a real robot's
+/// bumpers are foam that squashes an inch or so
+const DRIVE_TOL: f32 = 0.03;
+/// and a part of a mechanism: further (m). The intakes press a CORAL against the REEF's base or a
+/// wall a good way to take it in, their rollers' treads and plates giving where these don't (5940's
+/// takes one it's pushed to the REEF only past 6 cm)
+const LINK_DRIVE_TOL: f32 = 0.08;
+
+/// how far, for a piece pinned on the carpet alone, under the part (an intake biting into a CORAL
+/// it's taking off the carpet presses it a good deal further than PIN_TOL)
+const FLOOR_TOL: f32 = 0.03;
+
+/// What a pinned piece is against: the field, the robot's own chassis, or another robot's
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Behind { Field, Chassis, Robot(RigidBodyHandle) }
+#[derive(Debug, Clone, Copy)]
+struct Anvil { n: Vector, gap: f32, what: Behind, at: Vector }
 
 /// A link: its kinematic body and the joint that moves it
 #[derive(Debug, Clone)]
@@ -547,6 +586,207 @@ impl Robot {
         }
     }
 
+    /// The pieces it's pressing against something that doesn't give: a piece (a CORAL's outside, an
+    /// ALGAE's rigid core) its rigid parts touch (or will this step) that's against the field the
+    /// way they press it, or for a part on a mechanism, against its own chassis. Each where it's
+    /// touched, the way it's pressed (from the part into the piece), and how much further the part
+    /// can go before the piece is crushed (m: the gap to it and from it to what's behind it).
+    fn pins(&self, physics: &PhysicsWorld, rollers: &Rollers, pieces: &[crate::pieces::Piece], soft: &crate::algae::Soft, dt: f32) -> Vec<Pin> {
+        let mut out = Vec::new();
+        let b = &physics.bodies[self.body];
+        let margin = 0.02 + b.linvel().length() * dt * 2.0;
+        // (its parts: rigid ones, and its rollers, each sprung one with how much further its tread can
+        // give, and which way)
+        let give = |c: ColliderHandle| -> (f32, Vector) {
+            let Some(wb) = physics.colliders.get(c).and_then(|o| o.parent()).filter(|b| self.wheel_bodies.contains(b)) else { return (0.0, Vector::ZERO) };
+            let Some(r) = rollers.get(c) else { return (0.0, Vector::ZERO) };
+            for (h1, h2, _, j) in physics.impulse_joints.attached_joints(wb) {
+                if h2 != wb || j.data.locked_axes != JointAxesMask::LOCKED_PRISMATIC_AXES { continue }
+                let f1 = physics.bodies[h1].position() * j.data.local_frame1;
+                let f2 = physics.bodies[h2].position() * j.data.local_frame2;
+                let d = (f1.inverse() * f2.translation).x;
+                return ((r.travel - d).max(0.0), f1.rotation * Vector::X);
+            }
+            (0.0, Vector::ZERO)
+        };
+        let parts: Vec<(ColliderHandle, Option<usize>, (f32, Vector))> = self.chassis_colliders.iter().map(|&c| (c, None, give(c)))
+            .chain(self.link_colliders.iter().enumerate().flat_map(|(k, cs)| cs.iter().map(move |&c| (c, Some(k))).collect::<Vec<_>>()).map(|(c, k)| (c, k, give(c)))).collect();
+        let Some(reach) = parts.iter().filter_map(|(c, _, _)| physics.colliders.get(*c)).map(|c| c.compute_aabb()).reduce(|a, b| a.merged(&b)) else { return out };
+        let reach = reach.loosened(margin);
+        for p in pieces {
+            let pb = &physics.bodies[p.body];
+            let Some(&rc) = pb.colliders().get(match p.kind { crate::pieces::Kind::Coral => 0, crate::pieces::Kind::Algae => 1 }) else { continue };
+            let pc = &physics.colliders[rc];
+            let pa = pc.compute_aabb();
+            if !pa.intersects(&reach) { continue }
+            // what it's against: the field, this robot's chassis, or another robot's (normal from
+            // the piece into it, the gap, which, and where)
+            let filter = QueryFilter::default().exclude_rigid_body(p.body).exclude_sensors().groups(pc.collision_groups());
+            let mut anvils: Vec<Anvil> = physics.intersect_aabb_conservative(pa.loosened(margin), filter).filter_map(|(_, o)| {
+                if o.user_data == crate::algae::SHELL { return None }
+                let ob = o.parent()?;
+                let what = if ob == self.body { Behind::Chassis } else if physics.bodies[ob].is_fixed() { Behind::Field }
+                    else if o.collision_groups().memberships.contains(crate::field::group::CHASSIS) && physics.bodies[ob].is_dynamic() { Behind::Robot(ob) } else { return None };
+                let k = rapier3d::parry::query::contact(pc.position(), pc.shape(), o.position(), o.shape(), margin).ok().flatten()?;
+                Some(Anvil { n: k.normal1, gap: k.dist, what, at: k.point2 })
+            }).collect();
+            // (an ALGAE also against what its shell's pressed flat on: its rigid core, which a part
+            // reaches only through its dent, is then as good as pinned)
+            if p.kind == crate::pieces::Kind::Algae {
+                for q in soft.patches(p.body) {
+                    if q.force < 1.0 { continue }
+                    let Some(ob) = physics.colliders.get(q.other).and_then(|o| o.parent()) else { continue };
+                    let what = if ob == self.body { Behind::Chassis } else if physics.bodies[ob].is_fixed() { Behind::Field } else { continue };
+                    anvils.push(Anvil { n: q.normal, gap: 0.0, what, at: q.point });
+                }
+            }
+            if anvils.is_empty() { continue }
+            for &(c, link, (left, press)) in &parts {
+                let Some(col) = physics.colliders.get(c) else { continue };
+                if !col.collision_groups().test(pc.collision_groups()) || !col.compute_aabb().loosened(margin).intersects(&pa) { continue }
+                let Ok(Some(k)) = rapier3d::parry::query::contact(col.position(), col.shape(), pc.position(), pc.shape(), margin) else { continue };
+                // (behind it the way it's pressed; its own chassis is an anvil only to a mechanism,
+                // another robot only to its chassis)
+                let tread = left * press.dot(k.normal1).abs();
+                let ok = |a: &&Anvil| match a.what { Behind::Field => true, Behind::Chassis => link.is_some(), Behind::Robot(_) => link.is_none() };
+                let cos = PIN_COS[(p.kind == crate::pieces::Kind::Algae) as usize];
+                let n = k.normal1;
+                // (pinned against one, pressed nearly straight at it; or in a corner of two, pressed
+                // into it: the way it's pressed nearly between theirs)
+                let mut behind: Vec<&Anvil> = anvils.iter().filter(ok).filter(|a| a.n.dot(n) > cos).collect();
+                if behind.is_empty() {
+                    let cand: Vec<&Anvil> = anvils.iter().filter(ok).filter(|a| a.n.dot(n) > 0.0).collect();
+                    'pairs: for (i, a) in cand.iter().enumerate() {
+                        for b2 in &cand[i + 1..] {
+                            // (n as a a.n + b b.n, both a and b positive, near enough to n)
+                            let g = a.n.dot(b2.n);
+                            let det = 1.0 - g * g;
+                            if det < 1e-3 { continue }
+                            let (pa_, pb_) = (n.dot(a.n), n.dot(b2.n));
+                            let (x, y) = ((pa_ - g * pb_) / det, (pb_ - g * pa_) / det);
+                            if x < 0.0 || y < 0.0 { continue }
+                            let fit = (a.n * x + b2.n * y).normalize_or(n).dot(n);
+                            if fit > cos { behind.push(a); behind.push(b2); break 'pairs; }
+                        }
+                    }
+                }
+                if !behind.is_empty() {
+                    // (the piece pressed into what it's against counts: the crush is both)
+                    let gap = behind.iter().map(|a| a.gap).fold(f32::MAX, f32::min);
+                    let room = k.dist + gap + tread;
+                    let what = behind.iter().map(|a| a.what).find(|w| *w != Behind::Field).unwrap_or(Behind::Field);
+                    // (pinned on the carpet alone: under the part, what the chassis drives over)
+                    let floor = behind.iter().all(|a| a.what == Behind::Field && a.n.y < -0.8);
+                    out.push(Pin { link, point: k.point1, n, room, anvil_chassis: what == Behind::Chassis, floor, other: match what { Behind::Robot(b) => Some((b, behind[0].at)), _ => None } });
+                }
+            }
+        }
+        out
+    }
+
+    /// The chassis kept from driving any part further into a pinned piece than its room allows this
+    /// step (its velocity, as the drive leaves it, with what that takes off it at those points, as a
+    /// contact with the field there would: a rigid piece pinned against the field is the field to
+    /// it), and a mechanism's joints stopped (stalled) where they'd take a part on it further in;
+    /// returns where the chassis will be after the step
+    fn pin(&mut self, physics: &mut PhysicsWorld, pins: &[Pin], dt: f32) -> Pose {
+        let tol = PIN_TOL;
+        let b = &physics.bodies[self.body];
+        let m = b.mass().max(1e-3);
+        let inv_i = b.mass_properties().effective_world_inv_inertia;
+        let com = b.mass_properties().world_com;
+        let (mut v, mut w) = (b.linvel() + b.user_force() / m * dt, b.angvel() + inv_i * b.user_torque() * dt);
+        let (v0, w0) = (v, w);
+        // (not one on the carpet alone, under a part: the chassis drives over that, or a part on it
+        // wedges it out ahead; the mechanism's joints still stall on it. And held back level: the
+        // drive's on the carpet, it doesn't lift the robot off it)
+        let rows: Vec<&Pin> = pins.iter().filter(|p| !p.anvil_chassis && !p.floor && Vector::new(p.n.x, 0.0, p.n.z).length() > 0.3).collect();
+        // (another robot behind the piece moves too: its velocity, its mass, as the drive leaves it,
+        // and what the piece between them takes off both)
+        let mut others: Vec<(RigidBodyHandle, Vector, Vector, f32, rapier3d::math::AngularInertia, Vector)> = Vec::new();
+        for p in &rows {
+            if let Some((ob, _)) = p.other { if !others.iter().any(|o| o.0 == ob) {
+                let o = &physics.bodies[ob];
+                let mo = o.mass().max(1e-3);
+                let ii = o.mass_properties().effective_world_inv_inertia;
+                others.push((ob, o.linvel() + o.user_force() / mo * dt, o.angvel() + ii * o.user_torque() * dt, mo, ii, o.mass_properties().world_com));
+            } }
+        }
+        let others0: Vec<(Vector, Vector)> = others.iter().map(|o| (o.1, o.2)).collect();
+        let mut lam = vec![0.0f32; rows.len()];
+        for _ in 0..12 {
+            for (i, p) in rows.iter().enumerate() {
+                // (held back along d, level: what it takes off the approach along n)
+                let d = Vector::new(p.n.x, 0.0, p.n.z).normalize();
+                let r = p.point - com;
+                let (rn, rd) = (r.cross(p.n), r.cross(d));
+                let mut vn = (v + w.cross(r)).dot(p.n);
+                let mut k = d.dot(p.n) / m + rd.dot(inv_i * rn);
+                let o = p.other.and_then(|(ob, at)| others.iter().position(|o| o.0 == ob).map(|j| (j, at)));
+                if let Some((j, at)) = o {
+                    let (_, ov, ow, om, oi, oc) = others[j];
+                    let ro = at - oc;
+                    vn -= (ov + ow.cross(ro)).dot(p.n);
+                    k += d.dot(p.n) / om + ro.cross(d).dot(oi * ro.cross(p.n));
+                }
+                if k < 1e-6 { continue }
+                let c = vn - (p.room + if p.link.is_some() { LINK_DRIVE_TOL } else { DRIVE_TOL }).max(0.0) / dt;
+                let new = (lam[i] + c / k).max(0.0);
+                let dl = new - lam[i];
+                lam[i] = new;
+                v -= d * (dl / m);
+                w -= inv_i * rd * dl;
+                if let Some((j, at)) = o {
+                    let (_, ov, ow, om, oi, oc) = others[j];
+                    others[j].1 = ov + d * (dl / om);
+                    others[j].2 = ow + oi * (at - oc).cross(d) * dl;
+                }
+            }
+        }
+        for (o, (v0o, w0o)) in others.iter().zip(&others0) {
+            let ob = &mut physics.bodies[o.0];
+            ob.set_linvel(ob.linvel() + (o.1 - *v0o), true);
+            ob.set_angvel(ob.angvel() + (o.2 - *w0o), true);
+        }
+        let b = &mut physics.bodies[self.body];
+        if lam.iter().any(|&l| l > 0.0) && std::env::var("PINDBG").is_ok() {
+            eprintln!("pin: {} rows, impulse {:.1} N s, v {:?} -> {:?}", rows.len(), lam.iter().sum::<f32>(), v0, v);
+            let inv = b.position().inverse();
+            for p in &rows { eprintln!("     row on {:?} at {:?} (robot frame) n {:?} room {:.3}", p.link, inv * p.point, inv.rotation * p.n, p.room); }
+        }
+        b.set_linvel(b.linvel() + (v - v0), true);
+        b.set_angvel(b.angvel() + (w - w0), true);
+        let q = *b.rotation();
+        let iy = b.mass_properties().local_mprops.principal_inertia().y.max(1e-4);
+        let vv = b.linvel() + b.user_force() / m * dt;
+        let av = b.angvel() + b.user_torque() / iy * dt;
+        let now = *b.position();
+        let next = Pose::from_parts(b.translation() + vv * dt, Rotation::from_scaled_axis(av * dt) * q);
+        // the joints: what each moves a pinned part toward its piece this step (where the chassis is
+        // now), against its room
+        let new_poses = self.link_poses(now);
+        for p in pins {
+            let Some(k) = p.link else { continue };
+            let old = *physics.bodies[self.links[k].body].position();
+            let adv = (new_poses[k] * (old.inverse() * p.point) - p.point).dot(p.n);
+            // (one on the carpet under it: an intake bites into one there, its tread and the
+            // carpet giving, so further)
+            let tol = if p.floor { FLOOR_TOL } else { tol };
+            if adv > 0.0 && adv > p.room + tol {
+                // (its chain, from the link back to the chassis, stalls where it was)
+                let mut j = Some(self.links[k].joint);
+                while let Some(ji) = j {
+                    let jt = &mut self.joints[ji];
+                    if std::env::var("PINDBG").is_ok() { eprintln!("pin: joint {} stalled ({:.3} into a piece with {:.3} room)", jt.name, adv, p.room); }
+                    jt.q = jt.prev;
+                    jt.v = 0.0;
+                    j = match jt.parent { Parent::Link(pk) => Some(self.links[pk].joint), Parent::Chassis => None };
+                }
+            }
+        }
+        next
+    }
+
     /// Each link's pose for the chassis at `chassis` (world)
     pub fn link_poses(&self, chassis: Pose) -> Vec<Pose> {
         let mut out: Vec<Pose> = Vec::with_capacity(self.joints.len());
@@ -559,7 +799,7 @@ impl Robot {
 
     /// Before the world's step: the code runs, the joints move, the links go where they'll be at
     /// the step's end, the rollers spin, the drive pushes
-    pub fn pre_step(&mut self, physics: &mut PhysicsWorld, rollers: &Rollers, dt: f32) {
+    pub fn pre_step(&mut self, physics: &mut PhysicsWorld, rollers: &Rollers, pieces: &[crate::pieces::Piece], soft: &crate::algae::Soft, dt: f32) {
         // the code
         {
             let mut io = Io { cmd: self.cmd, dt, joints: &mut self.joints, speeds: &mut self.speeds, seen: &self.seen, enabled: self.enabled, near_station: self.near_station, reef_gap: self.reef_gap, facing: self.facing, volts: &mut self.volts, motors: &mut self.motors };
@@ -598,7 +838,13 @@ impl Robot {
         let v = b.linvel() + b.user_force() / m * dt;
         let iy = b.mass_properties().local_mprops.principal_inertia().y.max(1e-4);
         let av = b.angvel() + b.user_torque() / iy * dt;
-        let next = Pose::from_parts(b.translation() + v * dt, Rotation::from_scaled_axis(av * dt) * q);
+        let mut next = Pose::from_parts(b.translation() + v * dt, Rotation::from_scaled_axis(av * dt) * q);
+        // a piece it's pressing against something that doesn't give (pinned): the robot stops
+        // rather than drive its parts through it (pin())
+        let pins = self.pins(physics, rollers, pieces, soft, dt);
+        if !pins.is_empty() {
+            next = self.pin(physics, &pins, dt);
+        }
         let poses = self.link_poses(next);
         for (l, p) in self.links.iter().zip(poses) {
             physics.bodies[l.body].set_next_kinematic_position(p);
