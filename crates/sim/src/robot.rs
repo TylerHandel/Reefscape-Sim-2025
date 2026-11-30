@@ -570,8 +570,16 @@ impl Robot {
                 wheel_bodies.push(wb);
                 wheel_on.push(on);
                 physics.insert_collider(cb.position(Pose::IDENTITY).mass(m), Some(wb))
-            } else {
+            } else if roller.is_some() {
                 physics.insert_collider(cb.density(if on == Parent::Chassis { 0.0 } else { 1.0 }), Some(target))
+            } else {
+                // (a hull with a face of more than four corners, as pieces with none, for its rigid
+                // contacts (Parry's manifolds take only a face's first four), and whole for the
+                // ALGAE's soft ones: field::rigid_hulls)
+                let mut hs = crate::field::rigid_hulls(cb.density(if on == Parent::Chassis { 0.0 } else { 1.0 })).into_iter().map(|c| physics.insert_collider(c, Some(target))).collect::<Vec<_>>();
+                let last = hs.pop().expect("a part");
+                for x in hs { match on { Parent::Link(k) => link_colliders[k].push(x), Parent::Chassis => chassis_colliders.push(x) } }
+                last
             };
             match on { Parent::Link(k) => link_colliders[k].push(h), Parent::Chassis => chassis_colliders.push(h) }
             if let Some((g, r)) = roller {

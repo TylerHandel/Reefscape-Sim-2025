@@ -426,6 +426,8 @@ impl Soft {
             for c in found {
                 let col = &physics.colliders[c];
                 if col.user_data == CORE { continue }
+                // (a hull split for its rigid contacts: the ball meets its whole, field::rigid_hulls)
+                if crate::materials::hull_flags(col.user_data) & crate::materials::HULL_PIECE != 0 { continue }
                 let Some(ob) = col.parent() else { continue };
                 let held = self.skip.iter().any(|&(ball, other)| ball == b && other == ob);
                 let Ok(Some(k)) = rapier3d::parry::query::contact(&pose, &ball_shape, col.position(), col.shape(), 0.0) else { continue };

@@ -12,11 +12,15 @@ use crate::rollers::Rollers;
 pub const DT: f32 = 1.0 / 120.0;
 
 /// The step's contact hook: an ALGAE's shell's contacts made to do nothing (its soft contacts are
-/// joints, algae.rs); a piece's contacts (a CORAL's, an ALGAE's core's) given the friction of the
+/// joints, algae.rs); a hull split for its rigid contacts met by its pieces or its whole
+/// (field::rigid_hulls); a piece's contacts (a CORAL's, an ALGAE's core's) given the friction of the
 /// two materials (materials.rs); and the rollers' surfaces moving
 pub struct Hooks<'a>(pub &'a Rollers);
 
 impl PhysicsHooks for Hooks<'_> {
+    fn filter_contact_pair(&self, ctx: &PairFilterContext) -> Option<SolverFlags> {
+        crate::field::hull_filter(ctx)
+    }
     fn modify_solver_contacts(&self, ctx: &mut ContactModificationContext) {
         if crate::algae::neutralize(ctx) { return }
         let (c1, c2) = (&ctx.colliders[ctx.collider1], &ctx.colliders[ctx.collider2]);

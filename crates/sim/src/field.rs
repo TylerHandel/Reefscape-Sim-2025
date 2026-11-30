@@ -402,8 +402,9 @@ fn build_reef(physics: &mut PhysicsWorld, fixed: RigidBodyHandle, c: Vector, fac
     };
     // the base under the troughs (over it the REEF is open: its ALGAE rest on a face's pipes and
     // BRANCHES, nothing behind them)
-    physics.insert_collider(hex(reef::APOTHEM - reef::TROUGH_DEPTH, 0.0, reef::TROUGH_EDGE + 0.05).collision_groups(fieldg).friction(0.5).material(Material::Polycarbonate), Some(fixed));
-    physics.insert_collider(hex(reef::APOTHEM, 0.0, reef::BASE_TOP).collision_groups(fieldg).friction(0.5).material(Material::Polycarbonate), Some(fixed));
+    for (r, top) in [(reef::APOTHEM - reef::TROUGH_DEPTH, reef::TROUGH_EDGE + 0.05), (reef::APOTHEM, reef::BASE_TOP)] {
+        for cb in rigid_hulls(hex(r, 0.0, top).collision_groups(fieldg).friction(0.5).material(Material::Polycarbonate)) { physics.insert_collider(cb, Some(fixed)); }
+    }
     for f in faces {
         let out = f.out;
         let along = Vector::new(-out.z, 0.0, out.x);
@@ -434,4 +435,88 @@ fn build_reef(physics: &mut PhysicsWorld, fixed: RigidBodyHandle, c: Vector, fac
             physics.insert_collider(pipe(l4.base, l4.tip), Some(fixed));
         }
     }
+}
+
+/// A collider that's a convex hull with a face of more than four corners (hull_pieces) as hulls with
+/// none, for the rigid contacts; the whole hull kept (massless) for the ALGAE's soft contacts alone,
+/// which are found with exact queries, not manifolds, and take a face's size from it: one patch on a
+/// face, not one on each piece of it. Which pair meets which is the contact hook's (hull_filter): the
+/// whole meets only an ALGAE's shell (its soft contacts' query, algae.rs), the pieces everything
+/// else, an ALGAE's rigid core included. Anything else as it is. (Its material, if it says none,
+/// aluminium: a robot's plate.)
+pub fn rigid_hulls(cb: ColliderBuilder) -> Vec<ColliderBuilder> {
+    let pieces = cb.shape.as_convex_polyhedron().filter(|h| h.faces().iter().any(|f| f.num_vertices_or_edges > 4)).map(|h| hull_pieces(h.points()));
+    let Some(ps) = pieces.filter(|ps| ps.len() > 1) else { return vec![cb] };
+    let g = cb.collision_groups;
+    let m = crate::materials::material_of(cb.user_data).unwrap_or(Material::Aluminium);
+    let hooks = cb.active_hooks | ActiveHooks::FILTER_CONTACT_PAIRS;
+    let mut out = Vec::new();
+    // (the whole, for the ALGAE: their group only)
+    let mut whole = cb.clone().density(0.0).active_hooks(hooks);
+    whole.collision_groups = InteractionGroups::new(g.memberships, g.filter & group::PIECE, g.test_mode);
+    whole.user_data = m.tag(crate::materials::HULL_WHOLE);
+    out.push(whole);
+    for pts in ps {
+        let mut c = cb.clone().active_hooks(hooks);
+        c.shape = SharedShape::convex_hull(&pts).expect("hull piece");
+        c.user_data = m.tag(crate::materials::HULL_PIECE);
+        out.push(c);
+    }
+    out
+}
+
+/// The contact hook's filter for hulls split by rigid_hulls: the whole meets only an ALGAE's shell
+/// (whose contacts are its soft ones), the pieces everything but a shell; any other pair as Rapier
+/// would have it
+pub fn hull_filter(ctx: &PairFilterContext) -> Option<SolverFlags> {
+    let (a, b) = (&ctx.colliders[ctx.collider1], &ctx.colliders[ctx.collider2]);
+    let shell = |c: &Collider| c.user_data == crate::algae::SHELL;
+    let f = |c: &Collider| crate::materials::hull_flags(c.user_data);
+    for (h, o) in [(a, b), (b, a)] {
+        if f(h) & crate::materials::HULL_WHOLE != 0 && !shell(o) { return None }
+        if f(h) & crate::materials::HULL_PIECE != 0 && shell(o) { return None }
+    }
+    Some(SolverFlags::default())
+}
+
+/// A convex hull (of `points`) as hulls that together are it, none with a face of more than four
+/// corners: Parry's contact manifolds take only a face's first four corners (ConvexPolyhedron's
+/// PolygonalFeatureMap), so a CORAL lying on a hexagon's face, off the quad those four make, sank
+/// 2-3 cm into it. Each face of more than four is cut along a diagonal (a plane through it square
+/// to the face) until none is.
+pub fn hull_pieces(points: &[Vector]) -> Vec<Vec<Vector>> {
+    fn go(pts: &[Vector], depth: u32, out: &mut Vec<Vec<Vector>>) {
+        let Some(h) = rapier3d::parry::shape::ConvexPolyhedron::from_convex_hull(pts) else { out.push(pts.to_vec()); return };
+        let (hp, faces, adj) = (h.points(), h.faces(), h.vertices_adj_to_face());
+        let Some(f) = faces.iter().find(|f| f.num_vertices_or_edges > 4).filter(|_| depth < 8) else { out.push(hp.to_vec()); return };
+        let n = f.num_vertices_or_edges;
+        let v = |k: u32| hp[adj[(f.first_vertex_or_edge + k) as usize] as usize];
+        let (a, b) = (v(0), v(if n >= 6 { 3 } else { 2 }));
+        let p = (b - a).cross(f.normal).normalize();
+        let side = |q: Vector| (q - a).dot(p);
+        let eps = 1e-6;
+        let (mut pos, mut neg) = (Vec::new(), Vec::new());
+        for &q in hp {
+            let s = side(q);
+            if s >= -eps { pos.push(q); }
+            if s <= eps { neg.push(q); }
+        }
+        for (i, &q) in hp.iter().enumerate() {
+            for &r in &hp[i + 1..] {
+                let (sq, sr) = (side(q), side(r));
+                if (sq > eps && sr < -eps) || (sq < -eps && sr > eps) {
+                    let x = q + (r - q) * (sq / (sq - sr));
+                    pos.push(x);
+                    neg.push(x);
+                }
+            }
+        }
+        let ok = |s: &[Vector]| rapier3d::parry::shape::ConvexPolyhedron::from_convex_hull(s).is_some();
+        if !ok(&pos) || !ok(&neg) { out.push(hp.to_vec()); return }
+        go(&pos, depth + 1, out);
+        go(&neg, depth + 1, out);
+    }
+    let mut out = Vec::new();
+    go(points, 0, &mut out);
+    out
 }
