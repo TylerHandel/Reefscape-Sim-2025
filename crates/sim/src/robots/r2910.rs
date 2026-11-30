@@ -483,20 +483,22 @@ pub fn build() -> Build {
     // pull it, so with it just touching them their friction pulls it in only past mu ~2.35
     // (cot of those angles); the skin wrapping them (sim::algae's wrap) doesn't change that, its
     // pieces' radial pulls cancelling either side. Pressed in deeper (the REEF, the carpet) the
-    // angles open and it's pulled in until the motor stalls under it, as theirs does.
+    // angles open and it's pulled in until the motor stalls under it, as theirs does. So their
+    // grip on the ball is 2.4, just past that (2.0 was enough only while the ball's friction was
+    // taken along its slip, sim::algae, which let a roller pull it harder than mu F round itself).
     // (The horizontal wheels, which a CORAL passes under too, grip it, harder PVC, with the
     // default 1.4, which takes one off the carpet more surely (109 of 120 intakes over five solver
-    // settings, 96 at 2.0); the ball with this: grip_algae.)
+    // settings, 96 at 2.0); the upper roller, 2.0, as it was. The ball with GRIP: grip_algae.)
     // The upper roller rides on the link, not on a sprung slide as the horizontal wheels do: its
     // tread is far stiffer than the ball, and on a light sprung body the ball's rigid core, pulled
     // in by the stalled rollers, pushed it to the end of its travel and then passed round it, the
     // ball's middle at the roller, rattling until it rolled out over the top)
-    const GRIP: f32 = 2.0;
+    const GRIP: f32 = 2.4;
     {
         let c = Vector::new(HW[0], HW[1], 0.0);
         parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.149, HW[2]).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("top", Roller::about(-Vector::Z, c, HW[2], give, k).press(Vector::Y).grip_algae(GRIP).motor(TOP_MOTOR, HW_RATIO, 1.0).limits(TOP_STATOR, TOP_SUPPLY)))));
         let c = Vector::new(UR[0], UR[1], 0.0);
-        parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.149, UR[2]).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("top", Roller::about(-Vector::Z, c, UR[2], 0.0, 0.0).grip(GRIP).motor(TOP_MOTOR, UR_RATIO, 1.0).limits(TOP_STATOR, TOP_SUPPLY)))));
+        parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.149, UR[2]).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("top", Roller::about(-Vector::Z, c, UR[2], 0.0, 0.0).grip(2.0).grip_algae(GRIP).motor(TOP_MOTOR, UR_RATIO, 1.0).limits(TOP_STATOR, TOP_SUPPLY)))));
     }
     // their four CANranges, over the channel looking down into it (a CORAL under one, it sees it): the
     // back one and the front one along its middle, and two either side of the front one (both see a

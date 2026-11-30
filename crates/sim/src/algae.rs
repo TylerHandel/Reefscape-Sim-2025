@@ -509,18 +509,27 @@ impl Soft {
             // the patch's three joints, each a spring or a motor along the line from an anchor 1 m
             // back in the other body to the patch on the ball (so it acts along that line however
             // either turns this step): the normal's a spring at the force law, the surface's two ways
-            // are velocity motors capped at mu F (more along a part the skin wraps: wrap()), the first
-            // the way it slips (or a roller drives it)
+            // are velocity motors capped at mu F (more along a part the skin wraps: wrap())
             let key = (key_b(b), key_c(t.other));
             let at2 = bb.position().inverse() * t.p;
             let v_surf = rollers.get(t.other).map(|r| r.surface(oc, t.p)).unwrap_or(Vector::ZERO);
             let v_surf = v_surf - t.n * v_surf.dot(t.n);
             let slip = v_rel - t.n * approach - v_surf;
-            let t1 = if slip.length() > 1e-3 { slip.normalize() } else if v_surf.length() > 1e-3 { v_surf.normalize() } else { t.n.any_orthonormal_vector() };
-            let t1 = (t1 - t.n * t1.dot(t.n)).normalize_or(t.n.any_orthonormal_vector());
-            let t2 = t.n.cross(t1).normalize();
             // (the skin wrapped round a part grips it harder along the part than round it: wrap())
             let along = wrap(t, bb.translation());
+            // (the two ways: on a roller, along its tread and across it (along its axle); on a part
+            // the skin wraps, round it and along it; else the way it slips (or a roller drives it).
+            // The two motors' caps are each way's own limit, so taken along the tread they're the
+            // wrap's ellipse's two axes: round a roller it grips mu F, as wrap() has it, however the
+            // ball slips. Taken along the slip instead, a box turned off those axes let a roller
+            // pull a ball held still against it (its tread slipping) harder along its tread than
+            // that, by how it happened to slip, and grip it less across, so it crept along the axle)
+            let tread = rollers.get(t.other).map(|r| r.dir(oc, t.p)).map(|u| u - t.n * u.dot(t.n)).filter(|u| u.length() > 0.5);
+            let t1 = if let Some(u) = tread { u.normalize() }
+                else if let Some((axis, _)) = along { t.n.cross(axis) }
+                else if slip.length() > 1e-3 { slip.normalize() } else if v_surf.length() > 1e-3 { v_surf.normalize() } else { t.n.any_orthonormal_vector() };
+            let t1 = (t1 - t.n * t1.dot(t.n)).normalize_or(t.n.any_orthonormal_vector());
+            let t2 = t.n.cross(t1).normalize();
             let cap = |u: Vector| mu * f * along.map(|(axis, a)| 1.0 / ((1.0 - u.dot(axis).powi(2)).max(0.0) + (u.dot(axis) / a).powi(2)).sqrt()).unwrap_or(1.0);
             let rows = [
                 (t.p + t.n * REACH, Motor::Spring(REACH + f / k, k, c)),
