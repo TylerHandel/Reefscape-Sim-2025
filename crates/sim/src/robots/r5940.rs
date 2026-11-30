@@ -64,7 +64,9 @@ enum Pose5940 { Stow, Intake, Level(u8), AlgaeReef(bool), AlgaeGround, PostAlgae
 pub struct Taiyaki { pose: Pose5940, level: u8, eject: f32, coral: bool, indexed: bool, gone: f32, deb: [f32; 2], jam: f32, clear: f32, unseated: f32,
     /// an ALGAE held (their algae CANrange); scoring one: how long it's been at it (the NET's whip,
     /// throw and spit; the PROCESSOR's spit)
-    algae: bool, adeb: f32, ascore: f32, stall: f32 }
+    algae: bool, adeb: f32, ascore: f32, stall: f32,
+    /// (taking a REEF ALGAE: whether it's already gone a level up or down for the one it saw there)
+    switched: bool }
 
 fn debounce(now: bool, was: bool, t: &mut f32, dt: f32) -> bool {
     if now == was { *t = 0.0; return was }
@@ -241,13 +243,17 @@ impl Brain for Taiyaki {
                 // (holding an ALGAE: the NET (PRE_PLACE_NET), the PROCESSOR (SCORE_PROCESSOR))
                 if l == 4 { self.pose = Pose5940::Net; self.ascore = 0.0; } else if l == 1 { self.pose = Pose5940::Processor; self.ascore = 0.0; }
             } else if self.coral { self.pose = Pose5940::Level(l); }
-            else if l == 2 || l == 3 { self.pose = Pose5940::AlgaeReef(l == 3); }
+            // (pressed again while it's taking one, it stays at the level it's found the face's
+            // ALGAE at, as their code takes the level from the face)
+            else if (l == 2 || l == 3) && !matches!(self.pose, Pose5940::AlgaeReef(_)) { self.pose = Pose5940::AlgaeReef(l == 3); self.switched = false; }
         }
         if let Pose5940::AlgaeReef(high) = self.pose {
             // (their code knows the face's ALGAE's level from its angle round the REEF; here, by
             // seeing it a level up or down)
-            if !self.algae && !high && io.has(Z_ALGAE_UP, Kind::Algae) { self.pose = Pose5940::AlgaeReef(true); }
-            if !self.algae && high && io.has(Z_ALGAE_DOWN, Kind::Algae) { self.pose = Pose5940::AlgaeReef(false); }
+            // (once: what its sensing zones see of the next face's ALGAE could otherwise send it back
+            // and forth between the levels)
+            if !self.algae && !self.switched && !high && io.has(Z_ALGAE_UP, Kind::Algae) { self.pose = Pose5940::AlgaeReef(true); self.switched = true; }
+            if !self.algae && !self.switched && high && io.has(Z_ALGAE_DOWN, Kind::Algae) { self.pose = Pose5940::AlgaeReef(false); self.switched = true; }
         }
         // (from the carpet (GRABBING_ALGAE_GROUND), held while asked)
         if c.intake && c.algae_mode && !self.algae && !self.coral { self.pose = Pose5940::AlgaeGround; }
@@ -347,10 +353,19 @@ impl Brain for Taiyaki {
         let now = io.q("stage") + io.q("carriage");
         // (swinging a CORAL round, the elevator up enough that its end clears the bumpers)
         if self.coral && (io.q("pivot") - p).abs() > 0.25 { h = h.max(SWING); }
-        let p = if h > now + 0.15 { io.q("pivot") } else { p };
-        let h = if h < now - 0.05 && (io.q("pivot") - p).abs() > 0.3 { now } else { h };
-        // (carrying a CORAL, the pivot swings it gently: flung, it would pull out past the wheel)
-        io.joint("pivot").slow = if self.coral { 0.45 } else { 1.0 };
+        // (a joint held mid-move stopped where its profile brings it to rest, not turned back to
+        // where it is now)
+        let p = if h > now + 0.15 { io.joint("pivot").stopping() } else { p };
+        let h = if h < now - 0.05 && (io.q("pivot") - p).abs() > 0.3 { io.joint("stage").stopping() + io.joint("carriage").stopping() } else { h };
+        // (every move on their MotionMagic profiles (SPEEDS), but where the sim can't hold a CORAL
+        // through them: a sim compensation, not their code. Carrying one, the pivot keeps within what
+        // it swung it at before, 4 rad/s and 12 rad/s/s: flung, it pulls out past the end effector's
+        // wheel, which holds it here against a plate)
+        {
+            let (v, a) = SPEEDS[3];
+            let j = io.joint("pivot");
+            (j.vmax, j.amax) = if self.coral { (v.min(4.05), a.min(12.15)) } else { (v, a) };
+        }
         io.go("intake", i);
         io.go("stage", h / 2.0);
         io.go("carriage", h / 2.0);
@@ -392,14 +407,40 @@ impl Brain for Taiyaki {
     }
 }
 
+/// Each joint's top speed and acceleration (rad or m, per s): the intake, the elevator's two stages,
+/// the end effector's pivot. Their MotionMagicVoltage profiles' accelerations, and their cruise
+/// velocities only where the motors reach them (none does: each at 90% of its Kraken X60's free
+/// speed (6000 rpm, without FOC) through its gearing):
+///   - the intake: Intake.PIVOT_GEAR_RATIO 65.33 rotor to sensor, 0.917 sensor to mechanism (59.9:1);
+///     IntakePivot/motionCruiseVelocity 4 turns/s (of 1.67 free): 9.4 rad/s; motionAcceleration 8
+///     turns/s/s, 50 rad/s/s;
+///   - the elevator: ElevatorPivot.ELEVATOR_GEAR_RATIO 7:1 to ELEVATOR_INCHES_PER_REV 4.523 in (its
+///     first stage; a two-stage cascade, the carriage twice it), in motor turns: motionCruiseVelocity
+///     800 turns/s (of 100 free): 1.48 m/s a stage; motionAcceleration 800 turns/s/s: 13.1 m/s/s a
+///     stage (its 4100 turns/s/s/s jerk ramps that in 0.2 s);
+///   - the pivot: PIVOT_GEAR_RATIO 52.08; motionCruiseVelocity 5 turns/s (of 1.92 free): 10.9 rad/s;
+///     motionAcceleration 7 turns/s/s, 44 rad/s/s
+const SPEEDS: [(f32, f32); 4] = {
+    const TAU: f32 = std::f32::consts::TAU;
+    const X60: f32 = 0.9 * 6000.0 / 60.0;
+    const STAGE_V: f32 = X60 / 7.0 * 4.52281755 * 0.0254;
+    const STAGE_A: f32 = 800.0 / 7.0 * 4.52281755 * 0.0254;
+    [
+        (X60 / (65.33333333 * 0.91666666666) * TAU, 8.0 * TAU),
+        (STAGE_V, STAGE_A),
+        (STAGE_V, STAGE_A),
+        (X60 / 52.08333333 * TAU, 7.0 * TAU),
+    ]
+};
+
 pub fn build() -> Build {
     let d = std::f32::consts::PI / 180.0;
     let hand = lift(HANDOFF, TRAY + CORAL_OR + 0.003);
     let joints = vec![
-        Joint::new("intake", JointKind::Turn(Vector::Z), Parent::Chassis, Pose::from_parts(Vector::new(INTAKE_PIVOT[0], INTAKE_PIVOT[1], 0.0), Rotation::IDENTITY), -0.05, 1.45, 9.0, 60.0, 1.4),
-        Joint::new("stage", JointKind::Slide(Vector::Y), Parent::Chassis, Pose::from_parts(Vector::new(PIVOT[0], 0.0, 0.0), Rotation::IDENTITY), 0.0, STAGE, 1.6, 22.0, hand / 2.0),
-        Joint::new("carriage", JointKind::Slide(Vector::Y), Parent::Link(1), Pose::IDENTITY, 0.0, STAGE, 1.6, 22.0, hand / 2.0),
-        Joint::new("pivot", JointKind::Turn(Vector::Z), Parent::Link(2), Pose::from_parts(Vector::new(0.0, PIVOT[1], 0.0), Rotation::IDENTITY), -20.0 * d, 280.0 * d, 9.0, 60.0, HANDOFF),
+        Joint::new("intake", JointKind::Turn(Vector::Z), Parent::Chassis, Pose::from_parts(Vector::new(INTAKE_PIVOT[0], INTAKE_PIVOT[1], 0.0), Rotation::IDENTITY), -0.05, 1.45, SPEEDS[0].0, SPEEDS[0].1, 1.4),
+        Joint::new("stage", JointKind::Slide(Vector::Y), Parent::Chassis, Pose::from_parts(Vector::new(PIVOT[0], 0.0, 0.0), Rotation::IDENTITY), 0.0, STAGE, SPEEDS[1].0, SPEEDS[1].1, hand / 2.0),
+        Joint::new("carriage", JointKind::Slide(Vector::Y), Parent::Link(1), Pose::IDENTITY, 0.0, STAGE, SPEEDS[2].0, SPEEDS[2].1, hand / 2.0),
+        Joint::new("pivot", JointKind::Turn(Vector::Z), Parent::Link(2), Pose::from_parts(Vector::new(0.0, PIVOT[1], 0.0), Rotation::IDENTITY), -20.0 * d, 280.0 * d, SPEEDS[3].0, SPEEDS[3].1, HANDOFF),
     ];
     let mut parts: Vec<(Parent, ColliderBuilder, Option<(&'static str, Roller)>)> = Vec::new();
     let roll = |axis: Vector, c: Vector, r: f32, k: f32| Roller::about(axis, c, r, 0.0, k);
@@ -615,12 +656,16 @@ pub fn build() -> Build {
         name: "Taiyaki",
         frame: [2.0 * HALF, 2.0 * HALF],
         mass: 58.0,
-        drive: DriveCfg { ratio: 5.9, wheel: 4.0 * 0.0254, stator: 80.0, supply: 60.0, mu: 1.3, ..DriveCfg::default() },
-        max_speed: 4.8,
-        max_omega: 11.0,
+        // (their GammaTunerConstants: Kraken X60 drive motors (without FOC), kDriveGearRatio 6.821,
+        // 1.971 in wheels, kSlipCurrent 200 A (Phoenix 6's swerve sets it as the drive motors' stator
+        // limit; their driveInitialConfigs say 200 A too) and a 100 A supply limit; Constants
+        // .driveConfig: 15.7 ft/s and 13.15 rad/s)
+        drive: DriveCfg { motor: "krakenX60Trap".into(), ratio: 6.821052631578947, wheel: 2.0 * 1.9707538227855248 * 0.0254, stator: 200.0, supply: 100.0, mu: 1.3, ..DriveCfg::default() },
+        max_speed: 15.7 * 0.3048,
+        max_omega: 13.15,
         joints,
         parts,
         zones,
-        brain: Box::new(Taiyaki { pose: Pose5940::Stow, level: 4, eject: 0.0, coral: false, indexed: false, gone: 0.0, deb: [0.0; 2], jam: 0.0, clear: 0.0, unseated: 0.0, algae: false, adeb: 0.0, ascore: 0.0, stall: 0.0 }),
+        brain: Box::new(Taiyaki { pose: Pose5940::Stow, level: 4, eject: 0.0, coral: false, indexed: false, gone: 0.0, deb: [0.0; 2], jam: 0.0, clear: 0.0, unseated: 0.0, algae: false, adeb: 0.0, ascore: 0.0, stall: 0.0, switched: false }),
     }
 }
