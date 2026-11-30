@@ -80,7 +80,9 @@ pub struct Orbit { pose: Pose1690, level: u8, coral: bool, indexed: bool, deb: [
     seal: bool,
     /// which end it's scoring with (or taking the REEF's ALGAE with), once it's set to (kept while
     /// it's out there); and how the robot faced each place last step, to choose by till then
-    side: Option<Side>, side_at: At, facing: Facing }
+    side: Option<Side>, side_at: At, facing: Facing,
+    /// (taking a REEF ALGAE: whether it's already gone a level up or down for the one it saw there)
+    switched: bool }
 
 fn debounce(now: bool, was: bool, t: &mut f32, dt: f32) -> bool {
     if now == was { *t = 0.0; return was }
@@ -230,7 +232,9 @@ impl Brain for Orbit {
             if self.algae {
                 if l == 4 { self.pose = Pose1690::Net; } else if l == 1 { self.pose = Pose1690::Processor; }
             } else if self.coral { self.pose = Pose1690::Level(l); }
-            else if (l == 2 || l == 3) && self.release <= 0.0 { self.pose = Pose1690::AlgaeReef(l == 3); }
+            // (pressed again while it's taking one, it stays at the level it's found the face's
+            // ALGAE at)
+            else if (l == 2 || l == 3) && self.release <= 0.0 && !matches!(self.pose, Pose1690::AlgaeReef(_)) { self.pose = Pose1690::AlgaeReef(l == 3); self.switched = false; }
         }
         // (the end to use: chosen as it's set to score (or to take the REEF's ALGAE), the end the
         // robot faced it with more, and kept while it's out there)
@@ -241,10 +245,11 @@ impl Brain for Orbit {
             Some(at) => if self.side.is_none() || self.side_at != at { self.side = Some(self.sides(at).pick(io.facing.at(at))); self.side_at = at; },
         }
         if let Pose1690::AlgaeReef(high) = self.pose {
-            // (the wand out over the back, its zones the other way up)
+            // (the wand out over the back, its zones the other way up; and once only: what its sensing
+            // zones see of the next face's ALGAE could otherwise send it back and forth between the levels)
             let (up, down) = if self.side == Some(Side::Back) { (Z_ALGAE_DOWN, Z_ALGAE_UP) } else { (Z_ALGAE_UP, Z_ALGAE_DOWN) };
-            if !self.algae && !high && io.has(up, Kind::Algae) { self.pose = Pose1690::AlgaeReef(true); }
-            if !self.algae && high && io.has(down, Kind::Algae) { self.pose = Pose1690::AlgaeReef(false); }
+            if !self.algae && !self.switched && !high && io.has(up, Kind::Algae) { self.pose = Pose1690::AlgaeReef(true); self.switched = true; }
+            if !self.algae && !self.switched && high && io.has(down, Kind::Algae) { self.pose = Pose1690::AlgaeReef(false); self.switched = true; }
         }
         // (an ALGAE on the carpet: LT in ALGAE mode, none held, lets the wand down behind for it;
         // let go of LT, back up. Once it's on the cup, carried as one off the REEF)
@@ -354,10 +359,13 @@ impl Brain for Orbit {
         let wq = io.q("wand");
         let under = self.algae && wq < 0.5 && q > wq + 0.2;
         let h = if under { h.max(LIFT) } else { h };
-        let q = if under && now < LIFT - 0.05 { wq } else { q };
+        // (a joint held mid-move stopped where its profile brings it to rest, not turned back to
+        // where it is now)
+        let wand_stop = io.joint("wand").stopping();
+        let q = if under && now < LIFT - 0.05 { wand_stop } else { q };
         // (up first, then the swing; on the way down, the swing back first)
-        let q = if h > now + 0.15 { io.q("wand") } else { q };
-        let h = if h < now - 0.05 && (io.q("wand") - q).abs() > 0.3 { now } else { h };
+        let q = if h > now + 0.15 { wand_stop } else { q };
+        let h = if h < now - 0.05 && (io.q("wand") - q).abs() > 0.3 { io.joint("stage").stopping() + io.joint("carriage").stopping() } else { h };
         // (a throw: both at once)
         let (h, q) = match self.pose {
             Pose1690::Processor if self.throw > 0.0 => (-DOWN, self.throw_to()),
@@ -409,11 +417,19 @@ impl Brain for Orbit {
     }
 }
 
+/// the elevator's top speed and acceleration, each stage (m/s, m/s/s: build())
+const ELEV_V: f32 = 0.9 * 5800.0 / 60.0 / 4.0 * 0.150;
+const ELEV_A: f32 = 12.0;
+
 pub fn build() -> Build {
     let joints = vec![
         Joint::new("intake", JointKind::Turn(Vector::Z), Parent::Chassis, Pose::from_parts(Vector::new(INTAKE_PIVOT[0], INTAKE_PIVOT[1], 0.0), Rotation::IDENTITY), -0.05, 1.45, 9.0, 60.0, 1.4),
-        Joint::new("stage", JointKind::Slide(Vector::Y), Parent::Chassis, Pose::from_parts(Vector::new(PIVOT[0], 0.0, 0.0), Rotation::IDENTITY), 0.0, STAGE, 1.6, 22.0, 0.0),
-        Joint::new("carriage", JointKind::Slide(Vector::Y), Parent::Link(1), Pose::IDENTITY, -DEEP, STAGE, 1.6, 22.0, 0.0),
+        // (the elevator, from their CAD (their code isn't public: an estimate): two Kraken X60 (1690-25-1310,
+        // -1320), each a 12 T pinion (WCP-1010) on a 48 T 20 DP gear, 4:1, to a 30 T HTD 5 mm pulley (150
+        // mm a turn): 3.6 m/s free at the first stage, 90% of it here (3.26 m/s a stage); and as hard
+        // as an 80 A stator limit (an estimate) lifts the stages, carriage and wand: some 12 m/s/s)
+        Joint::new("stage", JointKind::Slide(Vector::Y), Parent::Chassis, Pose::from_parts(Vector::new(PIVOT[0], 0.0, 0.0), Rotation::IDENTITY), 0.0, STAGE, ELEV_V, ELEV_A, 0.0),
+        Joint::new("carriage", JointKind::Slide(Vector::Y), Parent::Link(1), Pose::IDENTITY, -DEEP, STAGE, ELEV_V, ELEV_A, 0.0),
         Joint::new("wand", JointKind::Turn(Vector::Z), Parent::Link(2), Pose::from_parts(Vector::new(0.0, PIVOT[1], 0.0), Rotation::IDENTITY), -1.7, std::f32::consts::TAU - 0.3, 8.0, 50.0, 0.0),
     ];
     let mut parts: Vec<(Parent, ColliderBuilder, Option<(&'static str, Roller)>)> = Vec::new();
@@ -558,7 +574,7 @@ pub fn build() -> Build {
         joints,
         parts,
         zones,
-        brain: Box::new(Orbit { pose: Pose1690::Stow, level: 4, coral: false, indexed: false, deb: [0.0; 3], vacuum: false, grab: 0.0, settle: 0.0, clear: 0.0, tries: 0, floor: false, scoop: 0.0, gone: 0.0, release: 0.0, lower: 0.0, algae: false, throw: 0.0, seal: false, side: None, side_at: At::Reef, facing: Facing::default() }),
+        brain: Box::new(Orbit { pose: Pose1690::Stow, level: 4, coral: false, indexed: false, deb: [0.0; 3], vacuum: false, grab: 0.0, settle: 0.0, clear: 0.0, tries: 0, floor: false, scoop: 0.0, gone: 0.0, release: 0.0, lower: 0.0, algae: false, throw: 0.0, seal: false, side: None, side_at: At::Reef, facing: Facing::default(), switched: false }),
     }
 }
 

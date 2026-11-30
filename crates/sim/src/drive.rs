@@ -150,6 +150,15 @@ impl SwerveDrive {
             (self.set[0], self.set[1])
         };
         let [rvx, rvz] = to_robot(vx, vz);
+        // (the wheels' speeds desaturated, as WPILib's and CTRE's swerve kinematics do: a turn and a
+        // drive that together ask some module for more than its motor's free speed are scaled down
+        // together, keeping the motion's direction, instead of each module being asked for what
+        // it can't reach)
+        let (rvx, rvz, omega) = {
+            let top = self.pts.iter().map(|&[px, pz]| m::hypot2(rvx + omega * pz, rvz - omega * px)).fold(0.0, m::max);
+            let free = self.d.mo.free / self.d.ratio * self.d.rw;
+            if top > free && top > 1e-9 { let k = free / top; (rvx * k, rvz * k, omega * k) } else { (rvx, rvz, omega) }
+        };
         let mut want = Vec::with_capacity(n);
         for i in 0..n {
             let [px, pz] = self.pts[i];

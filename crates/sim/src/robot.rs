@@ -76,6 +76,13 @@ impl Joint {
         if dq.abs() >= err.abs() && (want - self.v).abs() < amax * dt * 2.0 { self.q = goal; self.v = 0.0; } else { self.q += dq; }
         self.q = self.q.clamp(self.lo, self.hi);
     }
+    /// where it comes to rest if told to stop now: its profile slowing it as hard as it may from the
+    /// speed it's at (its code holding it mid-move: a target where it is now it would run past and
+    /// come back to)
+    pub fn stopping(&self) -> f32 {
+        let a = (self.amax * self.slow * self.slow).max(1e-6);
+        (self.q + self.v * self.v.abs() / (2.0 * a)).clamp(self.lo, self.hi)
+    }
     /// its motion's transform at q
     pub fn motion(&self, q: f32) -> Pose {
         match self.kind {
