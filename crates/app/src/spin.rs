@@ -45,8 +45,10 @@ enum By {
     /// a sim roller: its collider, and +1 or -1 as its axis is ours or the other way
     Roller(ColliderHandle, f32),
     /// a group of the sim's rollers, by name: +1 or -1 as it turns about our axis for the group's
-    /// positive speed (where the sim's rollers aren't where the CAD's are: tools/cad's spin_as)
-    Group(&'static str, f32),
+    /// positive speed (where the sim's rollers aren't where the CAD's are: tools/cad's spin_as): it
+    /// turns as that group's roller nearest it does (a group on a motor turns each of its rollers
+    /// through its own gearing, and its code sets its volts, not a speed)
+    Group(&'static str, f32, ColliderHandle),
     /// a swerve module
     Module(usize),
     /// nothing the sim runs
@@ -73,8 +75,14 @@ fn attach(mut commands: Commands, sim: Res<Sim>, nodes: Query<(Entity, &GltfExtr
         let Some(r) = w.robots.get(view.robot) else { continue };
         let axis = Vec3::from(s.axis).normalize();
         let center = Vec3::from(s.center);
-        let by = if let Some(g) = s.group.as_deref().and_then(|g| r.rollers.iter().find(|p| p.group == g)) {
-            By::Group(g.group, if s.sense < 0.0 { -1.0 } else { 1.0 })
+        let body = match view.link { None => r.body, Some(k) => r.links[k].body };
+        let link = *w.physics.bodies[body].position();
+        let nearest = s.group.as_deref().and_then(|g| r.rollers.iter().filter(|p| p.group == g).min_by(|a, b| {
+            let d = |h: ColliderHandle| w.physics.colliders.get(h).map(|c| ((link.inverse() * *c.position()).translation - center).length()).unwrap_or(f32::INFINITY);
+            d(a.collider).total_cmp(&d(b.collider))
+        }));
+        let by = if let Some(g) = nearest {
+            By::Group(g.group, if s.sense < 0.0 { -1.0 } else { 1.0 }, g.collider)
         } else if s.drive {
             // (the module at its corner)
             let i = r.swerve.pts.iter().enumerate().min_by(|a, b| {
@@ -85,8 +93,6 @@ fn attach(mut commands: Commands, sim: Res<Sim>, nodes: Query<(Entity, &GltfExtr
         } else {
             // (the sim's rollers on the same link, along the same axis: the nearest, by how far its
             // axis passes from our middle)
-            let body = match view.link { None => r.body, Some(k) => r.links[k].body };
-            let link = *w.physics.bodies[body].position();
             let mut best: Option<(f32, ColliderHandle, f32)> = None;
             for rp in &r.rollers {
                 let on = match view.link { None => r.chassis_colliders.contains(&rp.collider), Some(k) => r.link_colliders[k].contains(&rp.collider) };
@@ -125,7 +131,7 @@ fn attach(mut commands: Commands, sim: Res<Sim>, nodes: Query<(Entity, &GltfExtr
             best.map(|(_, h, sg)| By::Roller(h, sg)).unwrap_or(By::Nothing)
         };
         if std::env::var_os("REEF_SPIN_LOG").is_some() {
-            let what = match &by { By::Roller(h, sg) => format!("roller {:?} ({})", h.into_raw_parts().0, r.rollers.iter().find(|p| p.collider == *h).map(|p| p.group).unwrap_or("?")) + if *sg < 0.0 { " reversed" } else { "" }, By::Group(g, sg) => format!("group {g}{}", if *sg < 0.0 { " reversed" } else { "" }), By::Module(i) => format!("swerve module {i}"), By::Nothing => "nothing".into() };
+            let what = match &by { By::Roller(h, sg) => format!("roller {:?} ({})", h.into_raw_parts().0, r.rollers.iter().find(|p| p.collider == *h).map(|p| p.group).unwrap_or("?")) + if *sg < 0.0 { " reversed" } else { "" }, By::Group(g, sg, h) => format!("group {g} (roller {:?}){}", h.into_raw_parts().0, if *sg < 0.0 { " reversed" } else { "" }), By::Module(i) => format!("swerve module {i}"), By::Nothing => "nothing".into() };
             eprintln!("spin: {} link {:?} axis {:.2?} at {:.3?} r {:.3}: {} [{}]", r.team, view.link.map(|k| r.joints[k].name), axis, center, s.radius, what, s.parts.join(", "));
         }
         let rest = match &by {
@@ -158,7 +164,7 @@ fn turn(sim: Res<Sim>, mut last: Local<f32>, mut spins: Query<(&mut Spin, &mut T
         let mut steer = Quat::IDENTITY;
         let rate = match s.by {
             By::Roller(h, sg) => w.rollers.get(h).map(|x| sg * x.speed / s.radius).unwrap_or(0.0),
-            By::Group(g, sg) => r.speeds.iter().find(|(n, _)| *n == g).map(|(_, v)| sg * v / s.radius).unwrap_or(0.0),
+            By::Group(_, sg, h) => w.rollers.get(h).map(|x| sg * x.speed / s.radius).unwrap_or(0.0),
             By::Module(i) => {
                 let Some(m) = r.swerve.modules.get(i) else { continue };
                 // (rolling along its heading d: turning about up x d)
