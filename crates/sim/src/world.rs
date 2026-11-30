@@ -183,7 +183,7 @@ impl World {
             r.reef_gap = faces.iter().map(|f| (Vector::new(p.x, 0.0, p.z) - f.mid).dot(f.out)).fold(f32::MIN, f32::max) - r.half_l - crate::robot::BUMPER_T;
         }
         for p in &self.pieces { self.physics.bodies[p.body].reset_forces(false); }
-        for r in &mut self.robots { r.pre_step(&mut self.physics, &self.rollers, dt); }
+        for r in &mut self.robots { r.pre_step(&mut self.physics, &self.rollers, &self.pieces, &self.soft, dt); }
         self.human_players(dt);
         let balls: Vec<RigidBodyHandle> = self.pieces.iter().filter(|p| p.kind == Kind::Algae).map(|p| p.body).collect();
         self.soft.pre_step(&mut self.physics, &self.rollers, &balls);
