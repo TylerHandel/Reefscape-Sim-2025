@@ -101,9 +101,37 @@ pub struct Zone {
     pub ends: bool,
 }
 
-/// Where an ALGAE is taken or put, as `Brain::algae_back` is asked about
+/// Where a piece is taken or put, as `Brain::sides` is asked about: the REEF (a CORAL scored on it,
+/// or its ALGAE taken), an ALGAE off the carpet, the NET, the PROCESSOR
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AlgaeAt { Ground, Net, Processor }
+pub enum At { Reef, Ground, Net, Processor }
+
+/// An end of the robot
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side { Front, Back }
+
+/// Which ends a robot can do a thing with: one, or either (its mechanism reaching out both ways)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sides { Front, Back, Either }
+
+impl Sides {
+    /// The end to use, the robot's front `facing` the target as much as this (the cosine of the
+    /// angle between its front and the way to the target): for either, the end already nearer
+    /// facing it (the less turning), the front when it's square to it
+    pub fn pick(self, facing: f32) -> Side {
+        match self { Sides::Front => Side::Front, Sides::Back => Side::Back, Sides::Either => if facing >= 0.0 { Side::Front } else { Side::Back } }
+    }
+}
+
+/// How much the robot's front faces each place it scores at (the cosine of the angle between its
+/// front and the way to it, level): its REEF's nearest face (the way into it), its NET (along the
+/// field, toward the BARGE from its side), its PROCESSOR (the way an ALGAE goes through it)
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Facing { pub reef: f32, pub net: f32, pub processor: f32 }
+
+impl Facing {
+    pub fn at(&self, at: At) -> f32 { match at { At::Reef => self.reef, At::Net => self.net, At::Processor => self.processor, At::Ground => 1.0 } }
+}
 
 /// What the driver (or an auto) asks for this step
 #[derive(Debug, Clone, Copy, Default)]
@@ -138,6 +166,8 @@ pub struct Io<'a> {
     pub near_station: bool,
     /// how far its bumpers are from the nearest face of its REEF (m)
     pub reef_gap: f32,
+    /// how much its front faces each place it scores at
+    pub facing: Facing,
     /// the volts each motor-driven roller group is set to, by the code
     pub volts: &'a mut Vec<(&'static str, f32)>,
     /// its roller groups' motors, as of the last step (`Roller::motor`)
@@ -176,16 +206,17 @@ pub trait Brain: Send + Sync {
     fn level(&self) -> u8 { 4 }
     /// whether it wants a CORAL from the human player now
     fn wants_coral(&self) -> bool { false }
-    /// which end it scores with now (as it's set: level, mode): its back (true) or its front
-    fn scores_back(&self) -> bool { false }
+    /// which ends it can do `at` with now (as it's set: what it holds, level, mode): one, or either
+    /// (a mechanism that reaches out both ways)
+    fn sides(&self, _at: At) -> Sides { Sides::Front }
+    /// which end it does `at` with now: the one `sides` says, or, for either, the one it's chosen
+    /// (as its code does, by how the robot faces the target: `Io::facing`)
+    fn side(&self, at: At) -> Side { self.sides(at).pick(1.0) }
     /// how far off a REEF face its bumpers sit to score (m)
     fn standoff(&self) -> f32 { 0.015 }
     /// how far off a CORAL station its bumpers sit to take one from the chute (m): close, for one
     /// that takes it in its top; back, for one that catches it in a ground intake
     fn station_gap(&self) -> f32 { 0.03 }
-    /// which end it takes an ALGAE off the carpet with, or puts one into the NET or the PROCESSOR
-    /// with: its back (true) or its front (its REEF ALGAE: the end `scores_back` says)
-    fn algae_back(&self, _at: AlgaeAt) -> bool { false }
     /// where across its width it takes a REEF ALGAE: how far to its right (m, its +z) of its middle
     /// the ALGAE is once it has it; auto-align lines that up with the face's middle
     fn algae_side(&self) -> f32 { 0.0 }
@@ -240,6 +271,7 @@ pub struct Robot {
     pub enabled: bool,
     pub near_station: bool,
     pub reef_gap: f32,
+    pub facing: Facing,
     /// how deep a pinned piece was pressed into one of its links last step (m, negative), and how
     /// hard its links pressed a pinned ALGAE (N)
     pub crush: f32,
@@ -369,7 +401,7 @@ impl Robot {
         Robot {
             team: b.team, name: b.name, alliance, body, half_l: hl, half_w: hw, swerve, max_speed: b.max_speed, max_omega: b.max_omega,
             joints, links, rollers: rollers_v, zones: b.zones, seen: vec![Vec::new(); n], speeds: Vec::new(), volts: Vec::new(), motors, brain: b.brain,
-            cmd: Command::default(), enabled: false, near_station: false, reef_gap: 9.0, crush: 0.0, squeeze: 0.0, held: Vec::new(), link_colliders, chassis_colliders, wheel_bodies, wheels,
+            cmd: Command::default(), enabled: false, near_station: false, reef_gap: 9.0, facing: Facing::default(), crush: 0.0, squeeze: 0.0, held: Vec::new(), link_colliders, chassis_colliders, wheel_bodies, wheels,
         }
     }
 
@@ -523,7 +555,7 @@ impl Robot {
     pub fn pre_step(&mut self, physics: &mut PhysicsWorld, rollers: &Rollers, dt: f32) {
         // the code
         {
-            let mut io = Io { cmd: self.cmd, dt, joints: &mut self.joints, speeds: &mut self.speeds, seen: &self.seen, enabled: self.enabled, near_station: self.near_station, reef_gap: self.reef_gap, volts: &mut self.volts, motors: &mut self.motors };
+            let mut io = Io { cmd: self.cmd, dt, joints: &mut self.joints, speeds: &mut self.speeds, seen: &self.seen, enabled: self.enabled, near_station: self.near_station, reef_gap: self.reef_gap, facing: self.facing, volts: &mut self.volts, motors: &mut self.motors };
             self.brain.update(&mut io);
         }
         // the motors: each at the volts its group's set to (or that give the speed asked of it

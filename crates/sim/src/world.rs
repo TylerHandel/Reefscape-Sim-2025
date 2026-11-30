@@ -6,7 +6,7 @@ use rapier3d::math::{Pose, Rotation, Vector};
 
 use crate::field::{self, Alliance, Field, IN};
 use crate::pieces::{self, Kind, Piece, ALGAE_R, CORAL_IR, CORAL_LEN};
-use crate::robot::{Build, Robot};
+use crate::robot::{At, Build, Robot, Side};
 use crate::rollers::Rollers;
 
 pub const DT: f32 = 1.0 / 120.0;
@@ -166,6 +166,13 @@ impl World {
             r.near_station = self.field.stations.iter().any(|s| s.alliance == r.alliance && Vector::new(s.mid.x - p.x, 0.0, s.mid.z - p.z).length() < r.half_l + crate::robot::BUMPER_T + 0.75);
             let (_, _, faces, _) = self.field.reef(r.alliance);
             r.reef_gap = faces.iter().map(|f| (Vector::new(p.x, 0.0, p.z) - f.mid).dot(f.out)).fold(f32::MIN, f32::max) - r.half_l - crate::robot::BUMPER_T;
+            // (how its front faces its REEF's nearest face (the one auto-align takes it to), its NET
+            // and its PROCESSOR: what the code that picks which end to use by heading reads)
+            let f = *self.physics.bodies[r.body].rotation() * Vector::X;
+            let f = Vector::new(f.x, 0.0, f.z).normalize_or_zero();
+            r.facing.reef = nearest_face(faces, p).map(|face| -face.out.dot(f)).unwrap_or(0.0);
+            r.facing.net = self.field.nets.iter().find(|n| n.0 == r.alliance).map(|n| f.x * (n.1.x - p.x).signum()).unwrap_or(0.0);
+            r.facing.processor = self.field.processors.iter().find(|n| n.0 == r.alliance).map(|n| f.dot(n.2)).unwrap_or(0.0);
         }
         for p in &self.pieces { self.physics.bodies[p.body].reset_forces(false); }
         for r in &mut self.robots { r.pre_step(&mut self.physics, &self.rollers, dt); }
@@ -236,7 +243,7 @@ impl World {
         let b = &self.physics.bodies[r.body];
         let p = b.translation();
         let (_, _, faces, _) = self.field.reef(r.alliance);
-        let Some(face) = faces.iter().min_by(|a, b| (a.mid - p).length().total_cmp(&(b.mid - p).length())) else { return (0.0, 0.0, 0.0) };
+        let Some(face) = nearest_face(faces, p) else { return (0.0, 0.0, 0.0) };
         let out = face.out;
         let side = Vector::new(-out.z, 0.0, out.x);
         let back = r.half_l + crate::robot::BUMPER_T + r.brain.standoff();
@@ -244,8 +251,9 @@ impl World {
         // (which is on the camera's left; without a CORAL, the face's middle, where its ALGAE is; for
         // L1 the middle too: the trough runs the face's width, and at a BRANCH, L2 is right over it)
         let (a, bb) = (spots[0].dot(cam_right), spots[1].dot(cam_right));
-        // (its scoring end to the REEF: its front, or for a robot that scores out its back, its back)
-        let ahead = if r.brain.scores_back() { out } else { -out };
+        // (its scoring end to the REEF: its front, or for a robot that scores out its back, its back;
+        // one that can use either, the one it's chosen, the end that faced it more)
+        let ahead = if r.brain.side(At::Reef) == Side::Back { out } else { -out };
         // (for the ALGAE, where across its width it takes one, on the face's middle: its right (+z)
         // is the forward way turned a quarter clockwise, seen from above)
         let right = Vector::new(-ahead.z, 0.0, ahead.x);
@@ -404,4 +412,9 @@ impl World {
             if k == 0 { self.score.blue += pts } else { self.score.red += pts }
         }
     }
+}
+
+/// A REEF's face nearest `p` (its middle nearest): the one auto-align takes a robot to
+pub fn nearest_face(faces: &[field::Face], p: Vector) -> Option<&field::Face> {
+    faces.iter().min_by(|a, b| (a.mid - p).length().total_cmp(&(b.mid - p).length()))
 }

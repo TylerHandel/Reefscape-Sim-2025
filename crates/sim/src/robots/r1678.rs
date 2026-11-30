@@ -543,10 +543,10 @@ impl Brain for Citrus {
     fn holding(&self) -> (bool, bool) { (self.coral, self.algae && self.beam) }
     fn level(&self) -> u8 { self.level }
     fn wants_coral(&self) -> bool { !self.coral && !self.indexed }
-    fn scores_back(&self) -> bool { true }
-    // (the ALGAE off the carpet with the ground intake at its back, and spat out of the back into
-    // the PROCESSOR; into the NET forward, over its front)
-    fn algae_back(&self, at: crate::robot::AlgaeAt) -> bool { at != crate::robot::AlgaeAt::Net }
+    // (the REEF with its back; the ALGAE off the carpet with the ground intake at its back, and spat
+    // out of the back into the PROCESSOR; into the NET forward, over its front: each one way only,
+    // as their PivotConstants' angles have it (kL1-kL4Score, kReefIntake, kProcessorScore, kNetScore))
+    fn sides(&self, at: crate::robot::At) -> crate::robot::Sides { if at == crate::robot::At::Net { crate::robot::Sides::Front } else { crate::robot::Sides::Back } }
     fn processor_gap(&self) -> f32 { if self.proc_in { 0.0 } else { 0.4 } }
     // (at the NET, its middle where their code shoots from: distanceFromMidlineNetScore, 34 in off
     // the midline, its front in under the BARGE's side)

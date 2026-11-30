@@ -22,7 +22,9 @@
 //!   - the arm's poses theirs (their shoulder's zero, level forward, and their wrist's, the intake in
 //!     line with the arm, are ours): stowed with the arm down and the intake folded up over it,
 //!     carrying a CORAL with the arm up, L2-L4 scored over the back with the intake pointing where
-//!     theirs points, L1 and the NET as theirs; its sequencing theirs (the extension in until the
+//!     theirs points (and L2, L3 over the front, as their _FRONT poses, out through the channel's
+//!     back, when the robot's front faces the REEF more: their RobotState's choice), L1 and the NET
+//!     as theirs; its sequencing theirs (the extension in until the
 //!     shoulder's within 40 degrees of its target, the shoulder upright before coming in from L4,
 //!     the wrist short of 130 degrees until the extension's past 27 in) and its joints' speeds.
 
@@ -32,7 +34,7 @@ use rapier3d::math::{Pose, Rotation, Vector};
 use crate::drive::DriveCfg;
 use crate::field::IN;
 use crate::pieces::{Kind, CORAL_OR};
-use crate::robot::{Brain, Build, Io, Joint, JointKind, Parent, Zone};
+use crate::robot::{At, Brain, Build, Io, Joint, JointKind, Parent, Side, Sides, Zone};
 use crate::rollers::{MotorKind, Roller};
 
 /// the arm's pivot (robot frame: x forward, y up), the arm's length retracted (pivot to wrist), the
@@ -54,6 +56,9 @@ const WRIST_UP: f32 = -0.16;
 /// and its middle (out from under the back sensor to the front one, its ends either side of them)
 const CH_Y: f32 = -0.1305;
 const CORAL_AT: f32 = 0.21;
+/// (and where it is in it carried to the REEF to score over the front: slid back into the channel,
+/// whose back end then points down and forward, to where the vertical wheels hold its front half)
+const FRONT_CORAL_AT: f32 = 0.06;
 /// the vertical wheels (4 in compliant wheels): along the channel, either side of it, their heights,
 /// their radius and half-thickness
 const VW_X: f32 = 0.1395;
@@ -129,8 +134,10 @@ enum Intake {
     Hold,
     IndexForward,
     IndexBackward,
-    /// (EJECTING_CORAL_FORWARDS: out the mouth; EJECTING_CORAL_L1_STRAIGHT: gently)
+    /// (EJECTING_CORAL_FORWARDS: out the mouth; EJECTING_CORAL_BACKWARDS: on through the channel
+    /// and out its back, scoring over the robot's front; EJECTING_CORAL_L1_STRAIGHT: gently)
     EjectForward,
+    EjectBackward,
     EjectL1,
     /// (COLLECTING_ALGAE and HOLDING_ALGAE: the horizontal wheels backward, full; out, full for the
     /// NET, a volt for the PROCESSOR)
@@ -151,6 +158,7 @@ impl Intake {
             Intake::IndexForward => [0.0, -1.0, -1.0],
             Intake::IndexBackward => [0.0, 1.5, 1.5],
             Intake::EjectForward => [-12.0, -12.0, -12.0],
+            Intake::EjectBackward => [12.0, 12.0, 12.0],
             Intake::EjectL1 => [-1.0, -2.5, -2.5],
             // (COLLECTING_TOP_ALGAE_VOLTAGE, HOLDING_TOP_ALGAE_VOLTAGE and _HARDER_: all -12 V)
             Intake::CollectAlgae | Intake::HoldAlgae => [-12.0, 0.0, 0.0],
@@ -179,6 +187,11 @@ pub struct Spectre {
     /// told to put an ALGAE in the NET or the PROCESSOR before the arm's got there: it will once it
     /// has (the driver lets it go once it's in place)
     pending: bool,
+    /// the end it scores a CORAL on the REEF with: as their RobotState picks it
+    /// (getClosestRotationToFaceNearestReefFace), its back if the robot's heading is within 90
+    /// degrees of the one that puts its back to the nearest face, else its front; kept while the
+    /// arm's out there
+    side: Side,
 }
 
 
@@ -224,7 +237,7 @@ impl Spectre {
             // (L1_CORAL_BASE: the arm low over the front, the intake pointing up and out over the
             // trough; the CORAL let out of it slowly, to fall in)
             Pose2910::Level(1) => arm(0.0, 35.0, -8.0),
-            Pose2910::Level(l) => {
+            Pose2910::Level(l) if self.side == Side::Back => {
                 // (over the back (they score out the robot's back unless turning to its front is
                 // quicker, and always in auto): the intake pointing back and down at the BRANCH, as
                 // L2/L3/L4_CORAL_BACK point it (shoulder + wrist: 229, 215 and 246 degrees, the BRANCH's
@@ -241,12 +254,29 @@ impl Spectre {
                 let along = if l == 4 { 0.23 } else { 0.17 };
                 reach(-tip - a.cos() * along, h - a.sin() * along, a, CORAL_AT, CH_Y)
             }
+            Pose2910::Level(l) => {
+                // (over the front, when the robot's front faced the REEF more: as L2/L3_CORAL_FRONT,
+                // the arm forward, the intake's mouth pointing up and back over the robot (shoulder +
+                // wrist: 156 and 151 degrees), so its channel's back end points forward and down at
+                // the BRANCH, and the CORAL put out through the channel's back (EJECT_CORAL_BACKWARDS)
+                // onto the tip: placed as over the back, that end just short of the tip, along the
+                // line their pose points it. The CORAL's where it's carried there, deep in the
+                // channel (FRONT_CORAL_AT), not where it's taken in: carrying it, the channel's back
+                // end points down and forward and it's slid back there. (L4_CORAL_FRONT, 110.5
+                // degrees, isn't used: sides())
+                let (h, pitch) = match l { 2 => (31.875 * IN, 156.0), _ => (47.625 * IN, 151.0) };
+                let a = pitch * d;
+                let tip = self.standoff() + (16.75 + 2.34) * IN;
+                let along = if l == 2 { 0.17 } else { 0.22 };
+                reach(tip + a.cos() * along, h + a.sin() * along, a, FRONT_CORAL_AT, CH_Y)
+            }
             // (an ALGAE on the REEF: L3_REEF_ALGAE_FRONT (24 in, 65.2, -70) and L2_REEF_ALGAE_FRONT
             // (11 in, 57.6, -65), held there all the time it's taken and backed away with: the intake
             // nearly level (4.8 and 7.4 degrees down), out over the face at their 18 in off the tag
             // (standoff), where a ball held at the mouth would be 0.82 / 0.79 m out from the
             // robot's middle; the one resting there is 0.60 m out, so the rollers press 20 cm into it,
             // its back against the REEF, until the motor stalls under it)
+            // (their L3/L2_REEF_ALGAE_BACK, over the back, aren't used: sides())
             Pose2910::AlgaeReef(true) => arm(24.0, 65.2, -70.0),
             Pose2910::AlgaeReef(false) => arm(11.0, 57.6, -65.0),
             // (GROUND_ALGAE, (0 in, 32, -85): the intake pointing down at one on the carpet against
@@ -319,6 +349,9 @@ impl Brain for Spectre {
         // (their code drives to the BRANCH first and moves the arm to score only once it's lined up
         // there, its camera on that side seeing the REEF's tag: here, once it's near the REEF; never
         // swinging the arm out while the robot's still turning to it)
+        // (which end to the REEF: chosen afresh each step, as their periodic does, but kept once the
+        // arm's out there scoring)
+        if !matches!(self.pose, Pose2910::Level(_)) { self.side = self.sides(At::Reef).pick(io.facing.reef); }
         if self.raise && self.coral && (io.reef_gap < 0.7 || self.level == 1) { self.pose = Pose2910::Level(self.level); }
         if !self.coral { self.raise = false; }
         if let Pose2910::AlgaeReef(high) = self.pose {
@@ -339,7 +372,7 @@ impl Brain for Spectre {
         }
         self.intake = if self.eject > 0.0 {
             if algae_out { if self.pose == Pose2910::Processor { Intake::EjectProcessor } else { Intake::EjectAlgae } }
-            else if self.pose == Pose2910::Level(1) { Intake::EjectL1 } else { Intake::EjectForward }
+            else if self.pose == Pose2910::Level(1) { Intake::EjectL1 } else if self.side == Side::Front && matches!(self.pose, Pose2910::Level(_)) { Intake::EjectBackward } else { Intake::EjectForward }
         } else if c.intake && !c.algae_mode && !self.coral && !self.algae {
             let station = io.near_station;
             self.pose = if station { Pose2910::Station } else { Pose2910::Ground };
@@ -351,7 +384,12 @@ impl Brain for Spectre {
             // (HOLDING_CORAL_STRAIGHT: seen by both, held; by the front one only, slid out toward the
             // mouth, back in (INDEX_CORAL_BACKWARD, as they also run it before scoring out the back,
             // here only until it's on the back stop again); by the back one only, out)
-            if front == back { Intake::Hold } else if back { Intake::IndexForward } else { Intake::IndexBackward }
+            // Going to score L2-L4 over the front, held where it is (their INDEX_CORAL_FORWARD, out
+            // toward the mouth until the back one doesn't see it, here leaves it hanging out of the
+            // vertical wheels on the horizontal ones, and the arm's swing down to the front poses
+            // tips it out))
+            if matches!(self.pose, Pose2910::Level(2..=4)) && self.side == Side::Front { Intake::Hold }
+            else if front == back { Intake::Hold } else if back { Intake::IndexForward } else { Intake::IndexBackward }
         } else if self.algae { Intake::HoldAlgae } else { Intake::Off };
         // (a piece just taken: off the floor or the REEF to carry it)
         if self.coral && matches!(self.pose, Pose2910::Ground | Pose2910::Station) { self.pose = Pose2910::HoldCoral; }
@@ -411,9 +449,26 @@ impl Brain for Spectre {
     fn holding(&self) -> (bool, bool) { (self.coral, self.algae) }
     fn level(&self) -> u8 { self.level }
     fn wants_coral(&self) -> bool { !self.coral && !self.algae }
-    // (L2-L4 over its back, its pivot's side (and still, backing off once it's scored); L1 and the
-    // ALGAE over its front)
-    fn scores_back(&self) -> bool { matches!(self.pose, Pose2910::Level(2..=4)) || (self.raise && self.level >= 2) }
+    // (at the REEF, a CORAL either end, their poses having both, L2-L4_CORAL_FRONT and _BACK,
+    // chosen as their RobotState chooses (`side`); L1 over the front only, as their scoreL1
+    // (L1_CORAL_FRONT, turned to put its front to the face). L4 over the back only here:
+    // L4_CORAL_FRONT points the channel's open back end 70 degrees down at the post, and the CORAL,
+    // which their braked wheels hold there, slides out of ours as the arm extends, before the
+    // robot's in over the post (6-12 of 30 over the front, against 24 over the back). The REEF's
+    // ALGAE over the front only here: their L2/L3_REEF_ALGAE_BACK point the mouth 25-37 degrees
+    // down, and ours lets the ball roll out of it as it backs off the REEF (12 of 20 over the
+    // back, against 20 of 20 over the front). Off the carpet, the NET and the PROCESSOR, the front:
+    // one pose each (GROUND_ALGAE, NET_ALGAE, PROCESSOR_ALGAE; the way their moveAlgaeToNetPosition
+    // and moveAlgaeToProcessorPosition turn the robot doesn't swing the arm round). Once it's out
+    // there scoring, and backing off after, the end it chose)
+    fn sides(&self, at: At) -> Sides {
+        if at != At::Reef || !self.coral && !matches!(self.pose, Pose2910::Level(_)) { return Sides::Front }
+        if matches!(self.pose, Pose2910::Level(_)) { return if self.side == Side::Back { Sides::Back } else { Sides::Front } }
+        // (a CORAL held but no level asked for yet: whichever end it's facing it with)
+        if !self.raise { return Sides::Either }
+        match self.level { 1 => Sides::Front, 4 => Sides::Back, _ => Sides::Either }
+    }
+    fn side(&self, at: At) -> Side { self.sides(at).pick(if self.side == Side::Back { -1.0 } else { 1.0 }) }
     // (driven up to the PROCESSOR: theirs with the arm already down, the ball poked into the
     // opening, bumpers to the wall; the scripted driver lowers ours only once it's there, so it
     // stops 35 cm off the wall, where the ball comes down in front of the opening, not onto the
@@ -537,6 +592,6 @@ pub fn build() -> Build {
         joints,
         parts,
         zones,
-        brain: Box::new(Spectre { pose: Pose2910::Stow, level: 4, intake: Intake::Off, eject: 0.0, raise: false, coral: false, algae: false, lost: 0.0, gone: 0.0, allowed: false, pending: false }),
+        brain: Box::new(Spectre { pose: Pose2910::Stow, level: 4, intake: Intake::Off, eject: 0.0, raise: false, coral: false, algae: false, lost: 0.0, gone: 0.0, allowed: false, pending: false, side: Side::Front }),
     }
 }
