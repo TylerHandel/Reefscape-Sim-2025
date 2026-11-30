@@ -115,6 +115,9 @@ const REEF_REACH: f32 = REEF_INTAKE - 10.0;
 /// it)
 const PROC_H_HERE: f32 = PROC_H + 2.0;
 const DEPLOY_CLEAR: f32 = 40.0;
+/// (the ALGAE intake's clear position, out of the end effector's way as it swings round:
+/// AlgaeDeployConstants.kClearPosition, 65 deg, MotionPlanner's ensureAlgaeDeployClearOut)
+const PLANNER_CLEAR: f32 = 65.0;
 const DEPLOY_PROC: f32 = 70.0;
 /// their end effector's ALGAE volts (EndEffectorConstants, +: in): taking one (12 V, from the REEF and
 /// fed from the ground), holding it (1 V), the NET (-9 V), the PROCESSOR (-3 V); and the ground
@@ -262,7 +265,8 @@ const EE_IN: f32 = 1.4;
 const EE_HOLD: f32 = 0.0;
 fn ee_out(l: u8) -> f32 { match l { 1 => 0.5, 4 => 2.5, _ => 0.75 } }
 /// How long after the claw's let one go their code waits before it's done (L2/L3, the rest)
-fn let_go(l: u8) -> f32 { if l == 2 || l == 3 { 0.18 } else { 0.05 } }
+/// (coralScore: 0.18 s at L2/L3, 0.05 s at L4; L1's softCoralScore 0.4 s)
+fn let_go(l: u8) -> f32 { match l { 2 | 3 => 0.18, 1 => 0.4, _ => 0.05 } }
 /// How long it keeps on letting one go before it gives up
 const EJECT_T: f32 = 1.5;
 /// How long, a CORAL in, the intake and indexer run backward (their code's exhaust: one more on the
@@ -320,7 +324,13 @@ impl Brain for Citrus {
         let c = io.cmd;
         let d = std::f32::consts::PI / 180.0;
         let was = self.coral;
-        self.coral = debounce(io.has(Z_HELD, Kind::Coral), self.coral, &mut self.deb[0], io.dt);
+        // (their end effector's beam break: one held in against the claw's stop is taken; once it's
+        // held, it's still held while any of it is in the claw (Z_CLAW: the beam), as theirs reads
+        // its one beam. A CORAL shifting a little in the claw as the arm swings, out from in against
+        // the stop, read as lost, sent the arm back down to the handoff and, seen again, up: up and
+        // down while it carried it)
+        let held_now = if self.coral { io.has(Z_CLAW, Kind::Coral) } else { io.has(Z_HELD, Kind::Coral) };
+        self.coral = debounce(held_now, self.coral, &mut self.deb[0], io.dt);
         self.indexed = debounce(io.has(Z_INDEX, Kind::Coral), self.indexed, &mut self.deb[1], io.dt);
         if self.coral && !was { self.exhaust = EXHAUST_T; }
         // (their algae beam break, through its 0.09 s debounce)
@@ -343,7 +353,11 @@ impl Brain for Citrus {
             if self.algae {
                 if l == 4 { self.pose = Pose1678::Net; self.ascore = 0.0; } else if l == 1 { self.pose = Pose1678::Processor; self.ascore = 0.0; }
             } else if self.coral { self.pose = Pose1678::Level(l); }
-            else if l == 2 || l == 3 { self.pose = Pose1678::AlgaeReef(l == 3); self.switched = false; }
+            // (a REEF ALGAE: pressed again while it's taking one, it stays at the level it's found the
+            // face's at, as their reefIntakeAtRightLevel takes the level from the face; pressing
+            // again sent it back to the other, and on seeing the face's there, over again: the
+            // elevator up and down, the end effector out and in)
+            else if (l == 2 || l == 3) && !matches!(self.pose, Pose1678::AlgaeReef(_)) { self.pose = Pose1678::AlgaeReef(l == 3); self.switched = false; }
         }
         if let Pose1678::AlgaeReef(high) = self.pose {
             let at = io.q("stage") + io.q("carriage");
@@ -470,13 +484,28 @@ impl Brain for Citrus {
         // a level)
         let swing = self.coral && p > 50.0 * d && at < 50.0 * d;
         if swing { h = h.min(HOLD_H); }
-        if (at - p).abs() > 10.0 * d && !(hc(at) && hc(p)) {
+        // (a joint held mid-move (their planner hasn't sent it on yet) is stopped where its profile
+        // brings it to rest: told to stay where it is now, it ran past and came back)
+        let hold_p = io.joint("pivot").stopping();
+        // (their MotionPlanner.safePivotAndElevatorToPosition: before the end effector swings out of
+        // the range it's clear in, ensureAlgaeDeployClearOut sends the ALGAE intake out to its clear
+        // position (AlgaeDeployConstants.kClearPosition, 65 deg) and waits till it's near it (3 deg)
+        // or past; elevatorClearLowUp / HighUp are near (1 in) or past 12 in / 18.608 in)
+        let (low_up, high_up) = (now >= CLEAR_LOW - IN, now >= CLEAR_HIGH - IN);
+        let moves = (at - p).abs() > 10.0 * d && !(hc(at) && hc(p));
+        let deploy_clear_needed = if high_up { h < CLEAR_HIGH && moves } else if h >= CLEAR_HIGH { moves && !hc(at) } else { moves };
+        let deploy_clear = io.q("algae") <= (PLANNER_CLEAR + 3.0) * d;
+        if moves {
             h = h.max(if now > CLEAR_HIGH - 0.02 { CLEAR_HIGH } else { CLEAR_LOW });
-            if now < CLEAR_LOW - 0.02 { p = at; }
+            if !low_up { p = hold_p; }
+        }
+        if deploy_clear_needed && !deploy_clear {
+            // (going down from high clear, the elevator waits at it; otherwise the end effector)
+            if high_up { h = h.max(CLEAR_HIGH); } else { p = hold_p; }
         }
         // (and swings it only once the elevator's stopped: stopped short under the swing, a CORAL
         // held by its end is thrown out of the claw)
-        if swing && (now - h).abs() > 0.01 { p = at; }
+        if swing && (now - h).abs() > 0.01 { p = hold_p; }
         // (and out to L4 only once the elevator's past L4's clear height, holding it at its hold angle
         // till then)
         if p > 105.0 * d && (now < L4_CLEAR - 0.02 || at < (HOLD_Q - 5.0) * d) { p = HOLD_Q * d; }
@@ -484,14 +513,24 @@ impl Brain for Citrus {
         // while it exhausts)
         if self.coral && at < 20.0 * d && !down { i = 0.0; }
         if self.exhaust > 0.0 { i = 0.0; }
-        // (carrying a CORAL, the pivot swings it gently, most gently low down, where it's swung up out
-        // of the tray: flung, it would pull out of the claw)
-        io.joint("pivot").slow = if !self.coral { 1.0 } else if at < 30.0 * d { 0.3 } else { 0.45 };
-        // (and the elevator lifts it out of the tray gently: stopped short, a CORAL held by its end
-        // flies on up out of the claw)
-        let e = if self.coral && at < 30.0 * d { 0.5 } else { 1.0 };
-        io.joint("stage").slow = e;
-        io.joint("carriage").slow = e;
+        // (every move on their MotionMagicExpo profiles (SPEEDS), but where the sim can't hold a CORAL
+        // through them: a sim compensation, not their code. Carrying one, the pivot and elevator keep
+        // within what they moved it at before: the pivot 2.7 rad/s and 5.4 rad/s/s low down, where
+        // it's swung up out of the tray, 4 rad/s and 12 rad/s/s above; the elevator lifting it out of
+        // the tray 1.6 m/s and 11 m/s/s. The claw here (a heuristic: wheels and a sprung plate
+        // against a stop) holds a CORAL by its inner end, and their pivot's 12.6 rad/s whips it out:
+        // at the full profile none of 24 was scored)
+        for (k, name) in ["stage", "carriage", "pivot"].into_iter().enumerate() {
+            let (rv, ra) = SPEEDS[k];
+            let (cv, ca) = match (self.coral, name) {
+                (true, "pivot") if at < 30.0 * d => (2.7, 5.4),
+                (true, "pivot") => (4.05, 12.15),
+                (true, _) if at < 30.0 * d => (0.8, 5.5),
+                _ => (rv, ra),
+            };
+            let j = io.joint(name);
+            (j.vmax, j.amax) = (rv.min(cv), ra.min(ca));
+        }
         io.go("intake", i);
         io.go("stage", h / 2.0);
         io.go("carriage", h / 2.0);
@@ -536,7 +575,14 @@ impl Brain for Citrus {
             io.spin("algae", rollers / 12.0 * ROLLERS_FULL);
         } else {
             io.go("algae", if out { 55.0 * d } else { 90.0 * d });
-            io.spin("algae", if out && (self.eject > 0.0 || !self.coral) { 1.0 } else { 0.0 });
+            // (L1: their softCoralScore runs them at AlgaeRollerConstants.kSoftL1Spit, 3.5 V)
+            io.spin("algae", if out && (self.eject > 0.0 || !self.coral) { 3.5 / 12.0 * ROLLERS_FULL } else { 0.0 });
+        }
+        // (out to its clear position while the end effector needs it out of its way, its rollers
+        // as they were)
+        if deploy_clear_needed {
+            let a = deploy.unwrap_or(if out { 55.0 } else { 90.0 }).min(PLANNER_CLEAR);
+            io.go("algae", a * d);
         }
         if std::env::var("DBG1678A").is_ok() { eprintln!("  algae {} seen {} pose {:?} ascore {:.2} h {:.2} q {:.0}", self.algae, io.has(Z_ALGAE, Kind::Algae), self.pose, self.ascore, io.q("stage") + io.q("carriage"), io.q("pivot").to_degrees()); }
     }
@@ -566,16 +612,46 @@ impl Brain for Citrus {
     }
 }
 
+/// Each joint's top speed and acceleration (rad or m, per s): the elevator's two stages, the end
+/// effector's pivot, the CORAL intake, the ALGAE intake. Every one runs MotionMagicExpoVoltage
+/// (MotorIOTalonFX, FOC), whose profile is the response of Phoenix 6's default Expo kV and kA (0.12 V
+/// per turn/s, 0.1 V per turn/s/s, in mechanism turns: at most 100 turns/s and 120 turns/s/s) capped
+/// by the cruise velocity where they set one, as far as the motors can follow it:
+///   - the elevator: 2 Kraken X60, ElevatorConstants.kGearing 3:1 to a drum the converter has carry
+///     the carriage 2.125 in x pi = 6.68 in a turn; kCruiseVelocity 20 turns/s, 3.39 m/s (their motors
+///     could do 32); the Expo's 120 turns/s/s from rest (20.3 m/s/s; 16 at speed), within what its
+///     120 A stator limits give their sim's 27 lb carriage (32 up); half of each per stage;
+///   - the end effector's pivot: a Kraken X44, PivotConstants.kGearing (48/10)(64/18)(48/18) = 45.5;
+///     cruise 2 turns/s (12.6 rad/s, of 2.7 free); its 60 A stator / 30 A supply limits on their
+///     sim's 0.112 kg m^2 (and a CORAL) allow some 250 rad/s/s;
+///   - the CORAL intake: a Kraken X60, CoralDeployConstants.kGearing 40:1 (cruise 7 turns/s, past its
+///     2.4 free): 90% of free, 13.7 rad/s; on their sim's 0.605 kg m^2, 120 A stator and 40 A supply:
+///     some 100 rad/s/s;
+///   - the ALGAE intake: a Kraken X44, AlgaeDeployConstants.kGearing (62/8)(68/18)(15/9) = 48.8: 90%
+///     of free, 14.2 rad/s; on their sim's 0.132 kg m^2 at 40 A supply: some 300 rad/s/s
+const SPEEDS: [(f32, f32); 5] = {
+    const TAU: f32 = std::f32::consts::TAU;
+    const STAGE_V: f32 = 20.0 * 2.125 * IN * std::f32::consts::PI / 2.0;
+    [
+        (STAGE_V, 10.2),
+        (STAGE_V, 10.2),
+        (2.0 * TAU, 250.0),
+        (0.9 * 5800.0 / 60.0 / 40.0 * TAU, 100.0),
+        (0.9 * 7368.0 / 60.0 / ((62.0 / 8.0) * (68.0 / 18.0) * (15.0 / 9.0)) * TAU, 300.0),
+    ]
+};
+
 pub fn build() -> Build {
     let d = std::f32::consts::PI / 180.0;
     let hand = lift(HANDOFF, TRAY + CORAL_OR + 0.003);
+    let [(stage_v, stage_a), _, (pivot_v, pivot_a), (intake_v, intake_a), (algae_v, algae_a)] = SPEEDS;
     let joints = vec![
-        Joint::new("intake", JointKind::Turn(Vector::Z), Parent::Chassis, Pose::from_parts(Vector::new(INTAKE_PIVOT[0], INTAKE_PIVOT[1], 0.0), Rotation::IDENTITY), -0.1, 1.45, 9.0, 60.0, 1.4),
-        Joint::new("stage", JointKind::Slide(Vector::Y), Parent::Chassis, Pose::from_parts(Vector::new(PIVOT[0], 0.0, 0.0), Rotation::IDENTITY), 0.0, STAGE, 1.6, 22.0, hand / 2.0),
-        Joint::new("carriage", JointKind::Slide(Vector::Y), Parent::Link(1), Pose::IDENTITY, 0.0, STAGE, 1.6, 22.0, hand / 2.0),
-        Joint::new("pivot", JointKind::Turn(Vector::Z), Parent::Link(2), Pose::from_parts(Vector::new(0.0, PIVOT[1], 0.0), Rotation::IDENTITY), -230.0 * d, 150.0 * d, 9.0, 60.0, HANDOFF),
+        Joint::new("intake", JointKind::Turn(Vector::Z), Parent::Chassis, Pose::from_parts(Vector::new(INTAKE_PIVOT[0], INTAKE_PIVOT[1], 0.0), Rotation::IDENTITY), -0.1, 1.45, intake_v, intake_a, 1.4),
+        Joint::new("stage", JointKind::Slide(Vector::Y), Parent::Chassis, Pose::from_parts(Vector::new(PIVOT[0], 0.0, 0.0), Rotation::IDENTITY), 0.0, STAGE, stage_v, stage_a, hand / 2.0),
+        Joint::new("carriage", JointKind::Slide(Vector::Y), Parent::Link(1), Pose::IDENTITY, 0.0, STAGE, stage_v, stage_a, hand / 2.0),
+        Joint::new("pivot", JointKind::Turn(Vector::Z), Parent::Link(2), Pose::from_parts(Vector::new(0.0, PIVOT[1], 0.0), Rotation::IDENTITY), -230.0 * d, 150.0 * d, pivot_v, pivot_a, HANDOFF),
         // (their ALGAE intake, at the robot's back: from back level (0°) up; stowed straight up)
-        Joint::new("algae", JointKind::Turn(-Vector::Z), Parent::Chassis, Pose::from_parts(Vector::new(ALGAE_PIVOT[0], ALGAE_PIVOT[1], 0.0), Rotation::IDENTITY), 20.0 * d, 90.0 * d, 9.0, 60.0, 90.0 * d),
+        Joint::new("algae", JointKind::Turn(-Vector::Z), Parent::Chassis, Pose::from_parts(Vector::new(ALGAE_PIVOT[0], ALGAE_PIVOT[1], 0.0), Rotation::IDENTITY), 20.0 * d, 90.0 * d, algae_v, algae_a, 90.0 * d),
     ];
     let mut parts: Vec<(Parent, ColliderBuilder, Option<(&'static str, Roller)>)> = Vec::new();
     let roll = |axis: Vector, c: Vector, r: f32, k: f32| Roller::about(axis, c, r, 0.0, k);
@@ -816,9 +892,13 @@ pub fn build() -> Build {
         name: "SubLime",
         frame: [2.0 * HALF, 2.0 * HALF],
         mass: 58.0,
-        drive: DriveCfg { ratio: 5.9, wheel: 4.0 * 0.0254, stator: 80.0, supply: 60.0, mu: 1.3, ..DriveCfg::default() },
-        max_speed: 4.8,
-        max_omega: 11.0,
+        // (their GeneratedConstants: Kraken X60 (FOC), kDriveGearRatio 6.48, 1.94 in wheels, kSlipCurrent
+        // 80 A (Phoenix 6's swerve sets it as the drive motors' stator limit), the supply left at the
+        // Talon FX's 70 A; DriveConstants.kMaxSpeed (kSpeedAt12Volts, 5.91 m/s: the stick's full
+        // scale, past what the motors reach) and kMaxAngularRate 2.75 pi rad/s)
+        drive: DriveCfg { ratio: 6.48, wheel: 2.0 * 1.94 * 0.0254, stator: 80.0, supply: 70.0, mu: 1.3, ..DriveCfg::default() },
+        max_speed: 5.91,
+        max_omega: 2.75 * std::f32::consts::PI,
         joints,
         parts,
         zones,
