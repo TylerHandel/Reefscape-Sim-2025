@@ -99,14 +99,24 @@ def link_affine(L):
 HULL_DIRS = np.array([(math.cos(t) * math.cos(p), math.sin(p), math.sin(t) * math.cos(p)) for t in [i * math.pi / 6 for i in range(12)] for p in (-1.2, -0.6, 0, 0.6, 1.2)] + [(0, 1, 0), (0, -1, 0)])
 heavy = []
 kept = [0, 0]
+rounds = [0, 0, 0]
+# (a turning part's rim seen along its axis, kept as it is: its outermost vertex in each of this many
+# sectors about its axis, where that's within RIM_BAND (m, share of its radius) of its radius)
+RIM_BINS, RIM_BAND = 720, (0.0005, 0.03)
 parts_out = []
 PARTSONLY = bool(os.environ.get("PARTSONLY"))
 import fast_simplification
 from scipy.spatial import cKDTree
-def decimate(P, N, T, target):
+def decimate(P, N, T, target, agg=7.0, rim=None):
     """fewer triangles, keeping each surface's own normals: the part welded, simplified, and each new
     corner given the normal of the nearest original vertex on a surface facing the same way (so sharp
-    edges stay sharp and curved surfaces stay smooth)"""
+    edges stay sharp and curved surfaces stay smooth). The simplifier works in millimetres: it takes
+    the cheapest collapses first only above an error threshold of its own (absolute, about 1e-9 at
+    first), and in metres every collapse is under it, so it took them in any order (a 4 in wheel's rim
+    came out a pentagon). `agg` lower: more of the error order kept (5 for a part that turns).
+    rim (axis, middle, radius) of a part that turns: its rim seen along its axis (the outermost vertex
+    in each of RIM_BINS sectors about it, where that's near its radius, with the triangles round it)
+    kept as it is, so it stays round as it turns; the rest thinned up to it."""
     if len(T) <= target: return P, N, T
     key = np.round(P / 2e-5).astype(np.int64)
     _, inv, = np.unique(key, axis=0, return_inverse=True)[0:2]
@@ -114,12 +124,45 @@ def decimate(P, N, T, target):
     W = np.zeros((inv.max() + 1, 3)); W[inv] = P
     TW = inv[T]
     TW = TW[(TW[:, 0] != TW[:, 1]) & (TW[:, 1] != TW[:, 2]) & (TW[:, 0] != TW[:, 2])]
+    band = np.zeros((0, 3), np.int64)
+    if rim is not None:
+        ax, mid, rad = rim
+        # (its rim seen along its axis: in each of RIM_BINS sectors about it, the vertex farthest from
+        # it, and the triangles round each of those)
+        X = W - mid; Q = X - np.outer(X @ ax, ax); rr = np.linalg.norm(Q, axis=1)
+        u = np.cross(ax, [1.0, 0, 0] if abs(ax[0]) < 0.9 else [0, 1.0, 0]); u /= np.linalg.norm(u)
+        b = ((np.arctan2(Q @ np.cross(ax, u), Q @ u) / (2 * np.pi) + 0.5) * RIM_BINS).astype(np.int64) % RIM_BINS
+        o = np.lexsort((-rr, b)); first = o[np.r_[True, b[o][1:] != b[o][:-1]]]
+        out = np.zeros(len(W), bool); out[first] = True
+        # (those at its rim, within RIM_BAND of its radius: a star's tips, not its sides)
+        out &= rr >= rad - max(RIM_BAND[0], RIM_BAND[1] * rad)
+        inb = out[TW].any(axis=1)
+        band, TW = TW[inb], TW[~inb]
+        # (the rest to the budget, the band on top of it)
+        if len(TW) <= target: return P, N, T
+    def simp(W, TW, agg):
+        # (the band's inner edge is the rest's border: kept where it is, so they still meet)
+        P2, T2 = fast_simplification.simplify(W * 1000.0, TW.astype(np.int32), target_reduction=1.0 - target / len(TW), agg=agg, preserve_border=rim is not None)
+        return P2.astype(np.float64) / 1000.0, T2.astype(np.int64)
     try:
-        P2, T2 = fast_simplification.simplify(W.astype(np.float32), TW.astype(np.int32), target_reduction=1.0 - target / len(TW))
+        P2, T2 = simp(W, TW, agg)
+        # (a turning part the simplifier can't thin (a finely meshed star's slivers: every collapse
+        # would flip one): the rest's vertices welded on a grid (0.1 to 0.8 mm), the rim's left as
+        # they are, and thinned again)
+        for cell in ((0.0001, 0.0002, 0.0004, 0.0008) if rim is not None else ()):
+            if len(T2) <= 1.25 * target: break
+            keep = np.zeros(len(W), bool); keep[band.reshape(-1)] = True
+            key = np.where(keep[:, None], -1 - np.arange(len(W))[:, None], np.floor(W / cell)).astype(np.int64)
+            _, inv = np.unique(key, axis=0, return_inverse=True); inv = inv.reshape(-1)
+            W1 = np.zeros((inv.max() + 1, 3)); np.add.at(W1, inv, W); W1 /= np.bincount(inv)[:, None]
+            T1 = inv[TW]; T1 = T1[(T1[:, 0] != T1[:, 1]) & (T1[:, 1] != T1[:, 2]) & (T1[:, 0] != T1[:, 2])]
+            T1 = T1[np.sort(np.unique(np.sort(T1, axis=1), axis=0, return_index=True)[1])]
+            P1, T1 = simp(W1, T1, agg)
+            if len(T1) < len(T2): P2, T2 = P1, T1
     except Exception:
         return P, N, T
     if len(T2) == 0: return P, N, T
-    P2 = P2.astype(np.float64); T2 = T2.astype(np.int64)
+    P2 = np.concatenate([W, P2]); T2 = np.concatenate([band, T2 + len(W)])
     fn = np.cross(P2[T2[:, 1]] - P2[T2[:, 0]], P2[T2[:, 2]] - P2[T2[:, 0]])
     fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-12)
     C = P2[T2].reshape(-1, 3); FN = np.repeat(fn, 3, axis=0)
@@ -139,6 +182,12 @@ def decimate(P, N, T, target):
     tl = np.linalg.norm(P[T] - P[T[:, [1, 2, 0]]], axis=2).max(axis=1)
     reach = np.zeros(len(P)); np.maximum.at(reach, T.reshape(-1), np.repeat(tl, 3))
     keep = (d[:, 0] < np.maximum(0.004, 1.2 * reach[idx[:, 0]])).reshape(-1, 3).all(axis=1)
+    if rim is not None:
+        # (a part that turns: a corner the simplifier put out past its rim or its ends brought back
+        # onto them, where a spike would turn with it)
+        X = C - mid; t = X @ ax; t0 = (P - mid) @ ax; R = X - np.outer(t, ax); rr = np.linalg.norm(R, axis=1)
+        R *= (np.minimum(rr, rad) / np.maximum(rr, 1e-12))[:, None]
+        C = mid + R + np.outer(np.clip(t, t0.min(), t0.max()), ax)
     C = C.reshape(-1, 3, 3)[keep].reshape(-1, 3); NC = NC.reshape(-1, 3, 3)[keep].reshape(-1, 3)
     return C, NC, np.arange(len(C)).reshape(-1, 3)
 def link_for(path, center=None):
@@ -275,9 +324,16 @@ for k, (shape, path, col) in enumerate(leaves):
         part_pts.append(P); part_tris += len(Ix)
     BRepTools.Clean_s(shape)
     if part_P:
-        P, N, T = decimate(np.concatenate(part_P), np.concatenate(part_N), np.concatenate(part_T), min(part_tris, max(800, int(30000 * diag))))
+        P = np.concatenate(part_P)
+        # (as many triangles as its size; a part that may turn (a roller, a wheel, a gear, a pulley, a
+        # hub on its axis: round, or named as turning) keeps its rim seen along its axis as it is, so
+        # it stays round as it turns, and two thirds as many besides)
+        turns = spinparts.may_turn(leaf, full, P, spec)
+        budget = max(800, int(30000 * diag)) if turns is None else max(500, int(20000 * diag))
+        P, N, T = decimate(P, np.concatenate(part_N), np.concatenate(part_T), min(part_tris, budget), 7.0 if turns is None else 5.0, turns and turns[1])
+        if turns is not None: rounds[0] += 1; rounds[1] += part_tris; rounds[2] += len(T)
         recs.append({"link": L["name"], "rgb": rgb, "P": P.astype(np.float32), "N": N.astype(np.float32), "T": T.astype(np.uint32),
-                     "leaf": leaf, "full": full})
+                     "leaf": leaf, "full": full, "ra": turns and turns[0]})
         kept[0] += part_tris; kept[1] += len(T)
     heavy.append((part_tris, full[-90:]))
     if not kind and part_pts:
@@ -299,4 +355,5 @@ for why, n in dropped_by.items(): print(f"left out {n} parts: {why}")
 json.dump(phys, open(os.path.join(outdir, "physics.json"), "w"))
 json.dump(parts_out, open(os.path.join(outdir, "parts.json"), "w"))
 print(f"dropped {dropped} parts outside any link; triangles {kept[0]} -> {kept[1]}")
+print(f"{rounds[0]} parts that may turn: triangles {rounds[1]} -> {rounds[2]}")
 for t, n in sorted(heavy, reverse=True)[:15]: print(f"  {t:8d} {n}")

@@ -14,7 +14,7 @@ SEED = re.compile(r"flex wheel|compliant|squish|star|stealth|colson|sushi|roller
 NOT_SEED = re.compile(r"chain|fork|bracket|mount|plate|guard|shroud|cover|axle|frame|motor|kraken|falcon", re.I)
 STILL = re.compile(r"motor|kraken|falcon|\bneo\b|vortex|minion|bearing|bushing|encoder|canrange|sensor|bracket|plate|mount|cover|guard|shroud|standoff|stndf|tube plug|\bnut|chain", re.I)
 
-def round_about(P, need=0.83):
+def round_about(P, need=0.83, snap=True):
     """a part's axis if it's round (a wheel, a disc, a tube, a hex): its axis (unit), its middle, its
     radius, its half length along the axis; None if it isn't (as wide every way as `need` of its
     diameter: a square isn't, a hex is). Tried about the link's own axes and its principal axes."""
@@ -41,8 +41,21 @@ def round_about(P, need=0.83):
     # (the link's own axis where it's nearly as round about it and near the roundest: rollers mostly
     # lie along the link's axes, and a part's own shape can tip its principal axes a little)
     near = [f for f in found if f[1] and abs(f[2] @ best[2]) > 0.978 and f[0] >= best[0] - 0.06]
-    if near: best = max(near, key=lambda f: f[0])
+    if near and snap: best = max(near, key=lambda f: f[0])
     return best[2], best[3], best[4], best[5]
+
+def may_turn(leaf, full, P, spec):
+    """whether a part may turn (one of spinners' candidates, before they're grouped): named or picked
+    as turning, or round and not a part that stays still. None if not; else (its round_about as
+    spinners takes it, measured on the full mesh (a thinned one's principal axes can tip several
+    degrees), and (axis, middle, radius) about its own axis, not snapped to the link's, for its rim:
+    cadimport.py thins these only as far as keeps them round)."""
+    seed = seed_kind({"leaf": leaf, "full": full}, spec)
+    if not seed and STILL.search(leaf): return None
+    ra = round_about(P, 0.6 if seed else 0.83)
+    if ra is None: return None
+    own = round_about(P, 0.6 if seed else 0.83, snap=False)
+    return ra, own[:3]
 
 def spinners(recs):
     """the rollers of a link: its turning parts (seeds) and the round parts on their axes beside them,
@@ -51,7 +64,8 @@ def spinners(recs):
     for i, r in enumerate(recs):
         if not r["seed"] and STILL.search(r["leaf"]): continue
         # (a part named as a wheel needn't be as round: a compliant wheel's fins, a star's points)
-        ra = round_about(r["P"], 0.6 if r["seed"] else 0.83)
+        # (as cadimport.py measured it on the full mesh, where it did)
+        ra = r["ra"] if "ra" in r else round_about(r["P"], 0.6 if r["seed"] else 0.83)
         if ra is None: continue
         ax, c, rad, half = ra
         if rad < 0.004: continue
