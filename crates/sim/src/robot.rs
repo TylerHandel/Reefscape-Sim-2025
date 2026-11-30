@@ -191,6 +191,12 @@ pub trait Brain: Send + Sync {
     fn algae_side(&self) -> f32 { 0.0 }
     /// how far off the PROCESSOR's wall its bumpers stop to put an ALGAE through it (m)
     fn processor_gap(&self) -> f32 { 0.4 }
+    /// where across its width it holds an ALGAE as it puts it into the PROCESSOR: how far to its
+    /// right (m, its +z) of its middle; the driver lines that up with the opening's middle
+    fn processor_side(&self) -> f32 { 0.0 }
+    /// how far off the BARGE (its side, half its depth from the midline) its bumpers stop to shoot
+    /// an ALGAE into the NET (m; negative: in under the BARGE's truss, which it clears)
+    fn net_gap(&self) -> f32 { 0.25 }
 }
 
 /// How a robot is built: its frame, its drive, and its mechanisms (made by a team module)

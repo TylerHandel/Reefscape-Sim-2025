@@ -218,11 +218,17 @@ impl Script {
                     let (spot, face, back) = if self.name == "net" {
                         let (_, mid, _) = w.field.nets.iter().find(|n| n.0 == r.alliance).copied().unwrap();
                         let toward = if mid.x > p.x { Vector::X } else { -Vector::X };
-                        (mid - toward * (crate::field::barge::DEPTH / 2.0 + r.half_l + crate::robot::BUMPER_T + 0.5), toward, r.brain.algae_back(AlgaeAt::Net))
+                        // (raised a quarter meter further off than it shoots from: net_gap)
+                        (mid - toward * (crate::field::barge::DEPTH / 2.0 + r.half_l + crate::robot::BUMPER_T + r.brain.net_gap() + 0.25), toward, r.brain.algae_back(AlgaeAt::Net))
                     } else {
-                        // (its `out` is the way an ALGAE goes through it, off the field)
+                        // (its `out` is the way an ALGAE goes through it, off the field; and across,
+                        // where it holds the ALGAE (processor_side, to its right) on the opening's
+                        // middle)
                         let (_, mid, out) = w.field.processors.iter().find(|n| n.0 == r.alliance).copied().unwrap();
-                        (mid - out * (r.half_l + crate::robot::BUMPER_T + r.brain.processor_gap()), out, r.brain.algae_back(AlgaeAt::Processor))
+                        let back = r.brain.algae_back(AlgaeAt::Processor);
+                        let ahead = if back { -out } else { out };
+                        let right = Vector::new(-ahead.z, 0.0, ahead.x);
+                        (mid - out * (r.half_l + crate::robot::BUMPER_T + r.brain.processor_gap()) - right * r.brain.processor_side(), out, back)
                     };
                     face_yaw(&mut c, if back { -face } else { face });
                     drive(&mut c, Vector::new(spot.x, 0.0, spot.z), 3.0);
