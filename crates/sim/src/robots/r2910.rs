@@ -179,6 +179,8 @@ pub struct Spectre {
     /// told to put an ALGAE in the NET or the PROCESSOR before the arm's got there: it will once it
     /// has (the driver lets it go once it's in place)
     pending: bool,
+    /// (taking a REEF ALGAE: whether it's already gone a level up or down for the one it saw there)
+    switched: bool,
 }
 
 
@@ -298,11 +300,19 @@ impl Brain for Spectre {
         // slowed under 70 rps, read each loop as it is, with no debounce or filter in their code)
         let taking = matches!(self.pose, Pose2910::AlgaeReef(_) | Pose2910::AlgaeGround) && !self.algae;
         let top = io.load("top").unwrap_or_default();
-        if taking && self.intake == Intake::CollectAlgae {
+        let set = ["pivot", "extend", "wrist"].iter().all(|j| io.there(j));
+        // (off the REEF, their drive takes the intake in to the ALGAE only once the arm's at its pose
+        // (Superstructure.intakeAlgaeFromReef: to its intermediate point until the arm's
+        // reachedSetpoint), so the rollers meet the ball with the arm still. Here the arm can still be
+        // on its way as it comes in (it goes a level up or down once it sees which the face's ALGAE is
+        // at, which their code knows from the face's tag before it goes in): a stall then, the
+        // rollers pushed into the ball by the arm, not yet pulling it into the mouth, isn't counted;
+        // they must spin up free again with the arm there)
+        let reef_moving = matches!(self.pose, Pose2910::AlgaeReef(_)) && !set;
+        if taking && self.intake == Intake::CollectAlgae && !reef_moving {
             if !self.allowed { self.allowed = top.supply.abs() <= TOP_SPUN_UP_A && top.rps <= -TOP_SPUN_UP_RPS; }
             else if top.rps >= -TOP_HAS_ALGAE_RPS { self.algae = true; }
         } else { self.allowed = false; }
-        let set = ["pivot", "extend", "wrist"].iter().all(|j| io.there(j));
         if self.algae && self.eject <= 0.0 && self.intake == Intake::HoldAlgae && set && matches!(self.pose, Pose2910::HoldAlgae | Pose2910::Net | Pose2910::Processor) {
             self.algae = top.rps >= -TOP_HOLDING_RPS;
         }
@@ -312,8 +322,11 @@ impl Brain for Spectre {
                 if l == 4 { self.pose = Pose2910::Net; } else if l == 1 { self.pose = Pose2910::Processor; }
             } else if self.coral {
                 self.raise = true;
-            } else if l == 3 || l == 2 {
+            } else if (l == 3 || l == 2) && !matches!(self.pose, Pose2910::AlgaeReef(_)) {
+                // (a REEF ALGAE at the level pressed; pressed again while it's taking one, it stays at
+                // the level it's found the face's ALGAE at: their code takes the level from the face)
                 self.pose = Pose2910::AlgaeReef(l == 3);
+                self.switched = false;
             }
         }
         // (their code drives to the BRANCH first and moves the arm to score only once it's lined up
@@ -322,8 +335,11 @@ impl Brain for Spectre {
         if self.raise && self.coral && (io.reef_gap < 0.7 || self.level == 1) { self.pose = Pose2910::Level(self.level); }
         if !self.coral { self.raise = false; }
         if let Pose2910::AlgaeReef(high) = self.pose {
-            if !self.algae && !high && io.has(Z_ALGAE_UP, Kind::Algae) { self.pose = Pose2910::AlgaeReef(true); }
-            if !self.algae && high && io.has(Z_ALGAE_DOWN, Kind::Algae) { self.pose = Pose2910::AlgaeReef(false); }
+            // (once: seen a level up or down, it goes there and stays, as their code, which knows the
+            // face's ALGAE's level from its tag, goes straight to the one; going back and forth on
+            // what its long sensing zones see of the next face's ALGAE, it never took either)
+            if !self.algae && !self.switched && !high && io.has(Z_ALGAE_UP, Kind::Algae) { self.pose = Pose2910::AlgaeReef(true); self.switched = true; }
+            if !self.algae && !self.switched && high && io.has(Z_ALGAE_DOWN, Kind::Algae) { self.pose = Pose2910::AlgaeReef(false); self.switched = true; }
         }
         // (an ALGAE let go only once the arm's where it puts it from, as their driver does: the
         // scripted one asks a set time after it's stopped, while ours, gentler with a ball than
@@ -370,19 +386,27 @@ impl Brain for Spectre {
         if !c.intake && matches!(self.pose, Pose2910::Ground | Pose2910::Station | Pose2910::AlgaeGround) { self.pose = Pose2910::Stow; }
         if self.coral && self.pose == Pose2910::Stow { self.pose = Pose2910::HoldCoral; }
         if self.algae && self.pose == Pose2910::Stow { self.pose = Pose2910::HoldAlgae; }
-        // (carrying a CORAL the arm moves gentler than their profiles: the CORAL's held only on
+        // (every move on their MotionMagic profiles (ArmConstants: one per joint, whatever it holds),
+        // but where the sim can't hold a piece through them: a sim compensation, not their code.
+        // Carrying a piece the joints keep within what this arm moved it at before (their profiles'
+        // 0.6 of the speed and 0.36 of the acceleration with a CORAL; with an ALGAE 0.45 and 0.2,
+        // the wrist 0.3 and 0.09), and within their motors' speed. The CORAL here is held only on
         // the corners of the four vertical wheels, cradled between the upper and lower pairs, and
-        // the wrist's full 4500 deg/s/s (centrifugal and angular both toward the channel's open
-        // underside) works it out past the lower ones, where their compliant treads, squeezed, hold
-        // it; an ALGAE gentler still, the wrist most (their code holds it harder while the arm
-        // moves, HOLD_ALGAE_HARDER, at the same 12 V: here the ball, held where its wedge between
-        // the two rollers and their pull balance, rolls out past the horizontal wheels as the mouth
-        // swings up under it), but for the NET's throw, at full speed)
-        let throwing = self.pose == Pose2910::Net && self.eject > 0.0;
-        let carrying = self.algae && !throwing && !matches!(self.pose, Pose2910::AlgaeReef(_) | Pose2910::AlgaeGround);
-        let slow = if self.coral { 0.6 } else if carrying { 0.45 } else { 1.0 };
-        for j in ["pivot", "extend", "wrist"] { io.joint(j).slow = slow; }
-        if carrying { io.joint("wrist").slow = 0.3; }
+        // the wrist's full 4500 deg/s/s works it out past the lower ones (80 of 120 intakes kept it
+        // at the full profile); the ball, held where its wedge between the two rollers and their pull
+        // balance, is flung out of the mouth as the arm swings up from the REEF or the carpet (none
+        // of 20 kept)
+        {
+            let throwing = self.pose == Pose2910::Net && self.eject > 0.0;
+            let carrying = self.algae && !throwing && !matches!(self.pose, Pose2910::AlgaeReef(_) | Pose2910::AlgaeGround);
+            let d = std::f32::consts::PI / 180.0;
+            for (k, (j, v, a)) in [("pivot", 600.0 * d, 216.0 * d), ("extend", 120.0 * IN, 144.0 * IN), ("wrist", 1200.0 * d, 1620.0 * d)].into_iter().enumerate() {
+                let (rv, ra) = SPEEDS[k];
+                let jt = io.joint(j);
+                (jt.vmax, jt.amax) = if self.coral { (rv.min(v), ra.min(a)) } else if carrying { let (av, aa) = [(450.0 * d, 121.5 * d), (90.0 * IN, 81.0 * IN), (600.0 * d, 405.0 * d)][k]; (rv.min(av), ra.min(aa)) } else { (rv, ra) };
+                jt.slow = 1.0;
+            }
+        }
         let [p, e, w] = self.joints_for(self.pose);
         // their arm's sequencing: the extension in until the shoulder's within 40 degrees of where
         // it's going; coming down from L4, the shoulder upright (75-91 degrees) before the
@@ -427,16 +451,41 @@ impl Brain for Spectre {
     }
 }
 
+/// The shoulder's, the extension's and the wrist's top speeds and accelerations (rad or m, per s).
+/// The accelerations are their MotionMagic profiles' (Constants.ArmConstants: the shoulder 600
+/// deg/s/s, the extension 400 in/s/s, the wrist 4500 deg/s/s), and the top speeds theirs too (1000
+/// deg/s, 200 in/s, 2000 deg/s) only where the motors can reach them: none can, and a Talon FX's
+/// MotionMagicVoltage asks for no more than its 12 V give, so each runs at its motors' free speed
+/// through its gearing, less a tenth for its load and the battery's sag:
+///   - the shoulder: 3 Kraken X60 (FOC, 5800 rpm), SHOULDER_GEAR_RATIO (60/12)(60/16)(58/9) = 120.83:
+///     288 deg/s free, 259 here;
+///   - the extension: 3 Kraken X60, EXTENSION_GEAR_RATIO (32/16)(40/26)(50/20)(62/76) = 6.275 to a
+///     16 T #25 sprocket (1.273 in), a two-stage cascade (x2): 1.275 in a motor turn, 123 in/s free,
+///     111 here;
+///   - the wrist: a Kraken X44 (FOC, 7368 rpm), WRIST_GEAR_RATIO (50/9)(38/12)(38/12) = 55.7: 793
+///     deg/s free, 714 here
+const SPEEDS: [(f32, f32); 3] = {
+    const D: f32 = std::f32::consts::PI / 180.0;
+    const TAU: f32 = std::f32::consts::TAU;
+    // (a motor's turns a second at 90% of its free speed)
+    const X60: f32 = 0.9 * 5800.0 / 60.0;
+    const X44: f32 = 0.9 * 7368.0 / 60.0;
+    [
+        (X60 / ((60.0 / 12.0) * (60.0 / 16.0) * (58.0 / 9.0)) * TAU, 600.0 * D),
+        (X60 / ((32.0 / 16.0) * (40.0 / 26.0) * (50.0 / 20.0) * (62.0 / 76.0)) * (0.25 * 16.0 * IN) * 2.0, 400.0 * IN),
+        (X44 / ((50.0 / 9.0) * (38.0 / 12.0) * (38.0 / 12.0)) * TAU, 4500.0 * D),
+    ]
+};
+
 pub fn build() -> Build {
     let d = std::f32::consts::PI / 180.0;
-    // (each joint's top speed and acceleration their motion profiles': the shoulder 1000 deg/s and
-    // 600 deg/s/s, the extension 200 in/s and 400 in/s/s, the wrist 2000 deg/s and 4500 deg/s/s)
+    let [(shoulder_v, shoulder_a), (extend_v, extend_a), (wrist_v, wrist_a)] = SPEEDS;
     let joints = vec![
-        Joint::new("pivot", JointKind::Turn(Vector::Z), Parent::Chassis, Pose::from_parts(Vector::new(PIVOT[0], PIVOT[1], 0.0), Rotation::IDENTITY), -25.0 * d, 110.0 * d, 1000.0 * d, 600.0 * d, SHOULDER_ZERO * d),
-        Joint::new("extend", JointKind::Slide(Vector::X), Parent::Link(0), Pose::IDENTITY, 0.0, EXT, 200.0 * IN, 400.0 * IN, 0.0),
-        Joint::new("wrist", JointKind::Turn(Vector::Z), Parent::Link(1), Pose::from_parts(Vector::new(ARM, WRIST_UP, 0.0), Rotation::IDENTITY), -200.0 * d, 230.0 * d, 2000.0 * d, 4500.0 * d, (125.0 - SHOULDER_ZERO) * d),
+        Joint::new("pivot", JointKind::Turn(Vector::Z), Parent::Chassis, Pose::from_parts(Vector::new(PIVOT[0], PIVOT[1], 0.0), Rotation::IDENTITY), -25.0 * d, 110.0 * d, shoulder_v, shoulder_a, SHOULDER_ZERO * d),
+        Joint::new("extend", JointKind::Slide(Vector::X), Parent::Link(0), Pose::IDENTITY, 0.0, EXT, extend_v, extend_a, 0.0),
+        Joint::new("wrist", JointKind::Turn(Vector::Z), Parent::Link(1), Pose::from_parts(Vector::new(ARM, WRIST_UP, 0.0), Rotation::IDENTITY), -200.0 * d, 230.0 * d, wrist_v, wrist_a, (125.0 - SHOULDER_ZERO) * d),
         // (the arm's middle stage, carried along with the end one: nothing on it but how it looks)
-        Joint::new("arm1", JointKind::Slide(Vector::X), Parent::Link(0), Pose::IDENTITY, 0.0, EXT / 2.0, 100.0 * IN, 200.0 * IN, 0.0),
+        Joint::new("arm1", JointKind::Slide(Vector::X), Parent::Link(0), Pose::IDENTITY, 0.0, EXT / 2.0, extend_v / 2.0, extend_a / 2.0, 0.0),
     ];
     let mut parts: Vec<(Parent, ColliderBuilder, Option<(&'static str, Roller)>)> = Vec::new();
     // the arm, as their CAD has it: its outer tube (the pivot's link), hanging below the pivot's
@@ -531,12 +580,16 @@ pub fn build() -> Build {
         name: "Spectre",
         frame: [27.0 * IN, 27.0 * IN],
         mass: 64.0,
-        drive: DriveCfg { ratio: 6.75, wheel: 4.0 * 0.0254, stator: 80.0, supply: 60.0, mu: 1.3, ..DriveCfg::default() },
-        max_speed: 4.5,
-        max_omega: 11.0,
+        // (their Spectre config: Kraken X60 drive motors (FOC), DRIVE_GEAR_RATIO (54/12)(25/32)(30/15) =
+        // 7.03, 1.95 in wheels, 100 A stator and 50 A supply limits; their top speed,
+        // MAX_SPEED_METERS_PER_SECOND, 15 ft/s x (425/63) / 7.03 = 4.39 m/s, and turn, that over the
+        // modules' radius (22.75 x 20.75 in): 11.2 rad/s)
+        drive: DriveCfg { ratio: (54.0 / 12.0) * (25.0 / 32.0) * (30.0 / 15.0), wheel: 2.0 * 1.95 * 0.0254, stator: 100.0, supply: 50.0, mu: 1.3, ..DriveCfg::default() },
+        max_speed: 4.39,
+        max_omega: 11.2,
         joints,
         parts,
         zones,
-        brain: Box::new(Spectre { pose: Pose2910::Stow, level: 4, intake: Intake::Off, eject: 0.0, raise: false, coral: false, algae: false, lost: 0.0, gone: 0.0, allowed: false, pending: false }),
+        brain: Box::new(Spectre { pose: Pose2910::Stow, level: 4, intake: Intake::Off, eject: 0.0, raise: false, coral: false, algae: false, lost: 0.0, gone: 0.0, allowed: false, pending: false, switched: false }),
     }
 }
