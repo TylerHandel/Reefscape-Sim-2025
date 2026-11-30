@@ -15,11 +15,16 @@
 //!     it: the REEF's ALGAE are low and high on alternate faces, and the face the robot starts
 //!     facing has a high one, so without this no scene takes a low one (L2) off the REEF.
 //!     START=reeflow is START=reef with FACE=low.
+//!   - FLIP=1: the robot starts turned half round, facing away from its REEF (and, where the scene
+//!     puts a piece ahead of it, 1.6 m nearer the REEF, so that piece isn't under the BARGE), so it
+//!     comes to where it scores facing the other way: a robot that can use either end then uses the
+//!     other one (one that can use only one turns back round). Once it has a CORAL to score, it
+//!     stops a moment before it drives back the way it came.
 
 use rapier3d::math::{Pose, Rotation, Vector};
 
 use crate::pieces::{self, Kind, Piece};
-use crate::robot::{AlgaeAt, Command};
+use crate::robot::{At, Command, Side};
 use crate::world::{Scored, World};
 
 pub struct Script {
@@ -31,6 +36,8 @@ pub struct Script {
     phase: u8, t0: f32,
     /// out in front of that face yet
     approached: bool,
+    /// FLIP=1 (above)
+    flip: bool,
 }
 
 impl Script {
@@ -38,11 +45,16 @@ impl Script {
         let start = std::env::var("START").unwrap_or_default();
         let from_reef = start == "reef" || start == "reeflow";
         let face = match std::env::var("FACE").as_deref() { Ok("low") => Some(false), Ok("high") => Some(true), _ => if start == "reeflow" { Some(false) } else { None } };
-        Script { name: name.to_string(), angle, from_reef, face, phase: 0, t0: 0.0, approached: false }
+        let flip = std::env::var("FLIP").is_ok_and(|v| v == "1");
+        Script { name: name.to_string(), angle, from_reef, face, phase: 0, t0: 0.0, approached: false, flip }
     }
 
     /// what the scene starts with
     pub fn setup(&self, w: &mut World, ri: usize) {
+        if self.flip {
+            let ahead = self.name == "intake" || self.name.starts_with("score") || self.name.starts_with("raise") || self.name == "groundalgae" || ((self.name == "net" || self.name == "processor") && !self.from_reef);
+            turn_around(w, ri, if ahead { 1.6 } else { 0.0 });
+        }
         if self.name == "intake" || self.name.starts_with("score") || self.name.starts_with("raise") { coral_ahead(w, ri, 1.25, self.angle); }
         if self.name == "groundalgae" || ((self.name == "net" || self.name == "processor") && !self.from_reef) { algae_ahead(w, ri, 1.4); }
     }
@@ -77,7 +89,9 @@ impl Script {
                 let n = d.length();
                 if n > 0.1 {
                     c.vx = d.x / n * 2.5f32.min(n * 3.0); c.vz = d.z / n * 2.5f32.min(n * 3.0);
-                    let want = if r.brain.scores_back() { face.out } else { -face.out };
+                    // (an end that can take it either way: the one nearer facing it now)
+                    let facing = -face.out.dot(Vector::new(fwd.x, 0.0, fwd.z).normalize_or_zero());
+                    let want = if r.brain.sides(At::Reef).pick(facing) == Side::Back { face.out } else { -face.out };
                     let yaw = (-fwd.z).atan2(fwd.x);
                     let mut e = (-want.z).atan2(want.x) - yaw;
                     while e > std::f32::consts::PI { e -= std::f32::consts::TAU; }
@@ -108,7 +122,7 @@ impl Script {
         }
         // (back for one that faced it with its front, forward for its back; stopped once it's a
         // meter off it, its ALGAE held)
-        let away = if r.brain.scores_back() { 1.0 } else { -1.0 };
+        let away = if r.brain.side(At::Reef) == Side::Back { 1.0 } else { -1.0 };
         if r.reef_gap < 1.0 && self.phase == 2 { c.vx = away * fwd.x * 0.8; c.vz = away * fwd.z * 0.8; c.omega = 0.0; return false; }
         self.phase = self.phase.max(3);
         true
@@ -160,6 +174,9 @@ impl Script {
                     c.intake = !holding;
                     if t > 0.6 && !holding { c.vx = fwd.x * 0.6; c.vz = fwd.z * 0.6; }
                     if holding { self.phase = 1; self.t0 = t; }
+                } else if self.phase == 1 && self.flip && (t < self.t0 + 0.4 || (t < self.t0 + 1.5 && r.joints.iter().any(|j| (j.q - j.target.clamp(j.lo, j.hi)).abs() > 0.05))) {
+                    // (FLIP: stopped a moment, the mechanism come to where it carries the CORAL,
+                    // before it drives back the way it came)
                 } else {
                     let (vx, vz, w_) = w.align(ri, cam_right, true);
                     c.vx = vx; c.vz = vz; c.omega = w_;
@@ -172,7 +189,7 @@ impl Script {
                         // (then back off the REEF, as a driver does)
                         // (away from it: back for one that scores out its front, forward for one that
                         // scores out its back)
-                        let away = if r.brain.scores_back() { 1.0 } else { -1.0 };
+                        let away = if r.brain.side(At::Reef) == Side::Back { 1.0 } else { -1.0 };
                         if t > self.t0 + 0.6 { c.vx = away * fwd.x * 0.8; c.vz = away * fwd.z * 0.8; c.omega = 0.0; }
                     }
                 }
@@ -192,7 +209,7 @@ impl Script {
                 } else if self.phase < 10 {
                     c.intake = !algae;
                     // (with the end it takes one off the carpet with: its back turned to it first)
-                    if r.brain.algae_back(AlgaeAt::Ground) {
+                    if r.brain.side(At::Ground) == Side::Back {
                         if !algae {
                             let ball = w.pieces.iter().rev().find(|q| q.kind == Kind::Algae).map(|q| w.physics.bodies[q.body].translation()).unwrap_or(p);
                             // (lined up so the ball comes in where across its width it takes one:
@@ -219,13 +236,13 @@ impl Script {
                         let (_, mid, _) = w.field.nets.iter().find(|n| n.0 == r.alliance).copied().unwrap();
                         let toward = if mid.x > p.x { Vector::X } else { -Vector::X };
                         // (raised a quarter meter further off than it shoots from: net_gap)
-                        (mid - toward * (crate::field::barge::DEPTH / 2.0 + r.half_l + crate::robot::BUMPER_T + r.brain.net_gap() + 0.25), toward, r.brain.algae_back(AlgaeAt::Net))
+                        (mid - toward * (crate::field::barge::DEPTH / 2.0 + r.half_l + crate::robot::BUMPER_T + r.brain.net_gap() + 0.25), toward, r.brain.side(At::Net) == Side::Back)
                     } else {
                         // (its `out` is the way an ALGAE goes through it, off the field; and across,
                         // where it holds the ALGAE (processor_side, to its right) on the opening's
                         // middle)
                         let (_, mid, out) = w.field.processors.iter().find(|n| n.0 == r.alliance).copied().unwrap();
-                        let back = r.brain.algae_back(AlgaeAt::Processor);
+                        let back = r.brain.side(At::Processor) == Side::Back;
                         let ahead = if back { -out } else { out };
                         let right = Vector::new(-ahead.z, 0.0, ahead.x);
                         (mid - out * (r.half_l + crate::robot::BUMPER_T + r.brain.processor_gap()) - right * r.brain.processor_side(), out, back)
@@ -270,4 +287,23 @@ pub fn coral_ahead(w: &mut World, ri: usize, ahead: f32, deg: f32) {
     let c = pieces::coral(&mut w.physics, Pose::from_parts(at, Rotation::from_rotation_y(yaw)));
     w.pieces.push(Piece { kind: Kind::Coral, body: c });
     w.scored.push(Scored::No);
+}
+
+/// robot `ri` turned half round about its middle and moved `by` m the way it faced: its chassis, its
+/// links and its rollers' own bodies all moved together, as one rigid thing
+pub fn turn_around(w: &mut World, ri: usize, by: f32) {
+    let r = &w.robots[ri];
+    let pose = r.pose(&w.physics);
+    let c = pose.translation;
+    let f = pose.rotation * Vector::X;
+    let to = c + Vector::new(f.x, 0.0, f.z).normalize_or_zero() * by;
+    let turn = Pose::from_translation(to) * Pose::from_rotation(Rotation::from_rotation_y(std::f32::consts::PI)) * Pose::from_translation(-c);
+    let bodies: Vec<_> = std::iter::once(r.body).chain(r.links.iter().map(|l| l.body)).chain(r.wheel_bodies.iter().copied()).collect();
+    for h in bodies {
+        let b = &mut w.physics.bodies[h];
+        let p = turn * *b.position();
+        b.set_position(p, true);
+        if b.is_kinematic() { b.set_next_kinematic_position(p); }
+    }
+    w.starts[ri] = to;
 }

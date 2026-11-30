@@ -374,9 +374,10 @@ impl Brain for Taiyaki {
     fn holding(&self) -> (bool, bool) { (self.coral, self.algae) }
     fn level(&self) -> u8 { self.level }
     fn wants_coral(&self) -> bool { !self.coral && !self.indexed }
-    fn scores_back(&self) -> bool { true }
-    // (the ALGAE off the carpet, into the NET and the PROCESSOR, all with its back, as the REEF's)
-    fn algae_back(&self, _at: crate::robot::AlgaeAt) -> bool { true }
+    // (the REEF, and the ALGAE off the carpet, into the NET and the PROCESSOR, all with its back:
+    // their code's score angles are all on the one side (SuperstructureConstants L1-L4_ANGLE,
+    // PIVOT_PROCESSOR_ANGLE, the NET's), its useAlternateRotation only the same angle a turn round)
+    fn sides(&self, _at: crate::robot::At) -> crate::robot::Sides { crate::robot::Sides::Back }
     // (the squish wheels off to the side of its end effector: the ALGAE that far off its middle)
     fn algae_side(&self) -> f32 { ALGAE_AT[2] }
     // (backed right up to the PROCESSOR's wall, the ALGAE held over its opening, as they score it)

@@ -413,7 +413,9 @@ impl Brain for Spectre {
     fn wants_coral(&self) -> bool { !self.coral && !self.algae }
     // (L2-L4 over its back, its pivot's side (and still, backing off once it's scored); L1 and the
     // ALGAE over its front)
-    fn scores_back(&self) -> bool { matches!(self.pose, Pose2910::Level(2..=4)) || (self.raise && self.level >= 2) }
+    fn sides(&self, at: crate::robot::At) -> crate::robot::Sides {
+        if at == crate::robot::At::Reef && (matches!(self.pose, Pose2910::Level(2..=4)) || (self.raise && self.level >= 2)) { crate::robot::Sides::Back } else { crate::robot::Sides::Front }
+    }
     // (driven up to the PROCESSOR: theirs with the arm already down, the ball poked into the
     // opening, bumpers to the wall; the scripted driver lowers ours only once it's there, so it
     // stops 35 cm off the wall, where the ball comes down in front of the opening, not onto the

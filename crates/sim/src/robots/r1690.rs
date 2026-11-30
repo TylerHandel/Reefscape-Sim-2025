@@ -355,7 +355,8 @@ impl Brain for Orbit {
     // (it drives up to the PROCESSOR's opening, 10 cm off, and rolls the ALGAE in: from the scene's
     // 0.4 m the flick carried it in, then out again off the back)
     fn processor_gap(&self) -> f32 { 0.1 }
-    fn algae_back(&self, at: crate::robot::AlgaeAt) -> bool { at == crate::robot::AlgaeAt::Ground } // (off the carpet over its back; the NET and the PROCESSOR in front)
+    // (an ALGAE off the carpet over its back; the rest in front)
+    fn sides(&self, at: crate::robot::At) -> crate::robot::Sides { if at == crate::robot::At::Ground { crate::robot::Sides::Back } else { crate::robot::Sides::Front } }
     fn standoff(&self) -> f32 {
         // (the CORAL stands off the cup's face as far as the wand reaches: the robot stands off the
         // face as far as puts it over the tip. For L2 and L3, 2 cm further in: the slanted BRANCH
