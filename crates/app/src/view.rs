@@ -137,24 +137,34 @@ fn spawn(mut commands: Commands, sim: Res<Sim>, mut meshes: ResMut<Assets<Mesh>>
             }
         }
     }
-    // the pieces: a CORAL a white tube (its axis along x), an ALGAE a green ball
+    // the pieces: a CORAL a white tube, open at both ends (its 4.5 in outside, its 4 in bore and
+    // its wall's ends; its axis along x), an ALGAE a green ball
     let coral_mesh = {
-        let mut m: Mesh = Cylinder::new(pieces::CORAL_OR, pieces::CORAL_LEN).mesh().resolution(24).into();
-        m.rotate_by(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2));
+        let mut m: Mesh = Extrusion::new(Annulus::new(pieces::CORAL_IR, pieces::CORAL_OR), pieces::CORAL_LEN).mesh().resolution(48).into();
+        m.rotate_by(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
         meshes.add(m)
     };
     let coral = mat(&mut mats, Color::srgb(0.93, 0.93, 0.9), 0.5, 0.0);
-    let algae_mesh = meshes.add(Sphere::new(pieces::ALGAE_R).mesh().uv(24, 16));
+    // (each ALGAE gets its own copy, squashed where it's pressed: squash.rs)
+    let (ball, dirs) = crate::squash::ball_mesh();
+    let algae_mesh = meshes.add(ball);
+    commands.insert_resource(dirs);
     let algae = mat(&mut mats, Color::srgb(0.2, 0.75, 0.6), 0.55, 0.0);
     commands.insert_resource(Looks { coral: (coral_mesh, coral), algae: (algae_mesh, algae), made: 0 });
 }
 
-fn spawn_new_pieces(mut commands: Commands, sim: Res<Sim>, mut looks: ResMut<Looks>) {
+fn spawn_new_pieces(mut commands: Commands, sim: Res<Sim>, mut looks: ResMut<Looks>, mut meshes: ResMut<Assets<Mesh>>) {
     let w = &sim.0;
     while looks.made < w.pieces.len() {
         let i = looks.made;
-        let (m, mt) = if w.pieces[i].kind == Kind::Coral { looks.coral.clone() } else { looks.algae.clone() };
-        commands.spawn((Mesh3d(m), MeshMaterial3d(mt), Transform::default(), PieceView(i)));
+        if w.pieces[i].kind == Kind::Coral {
+            let (m, mt) = looks.coral.clone();
+            commands.spawn((Mesh3d(m), MeshMaterial3d(mt), Transform::default(), PieceView(i)));
+        } else {
+            let (m, mt) = looks.algae.clone();
+            let own = meshes.get(&m).cloned().map(|x| meshes.add(x)).unwrap_or(m);
+            commands.spawn((Mesh3d(own), MeshMaterial3d(mt), Transform::default(), PieceView(i), crate::squash::Squashed::default()));
+        }
         looks.made += 1;
     }
 }
