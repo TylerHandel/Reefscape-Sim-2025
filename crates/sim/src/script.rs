@@ -10,6 +10,11 @@
 //!   - "net", "processor": as "groundalgae" (or, START=reef, as "algae<low|high>" with whichever
 //!     ALGAE is on the nearest face, for a robot that doesn't take one off the carpet), then to the
 //!     NET or the PROCESSOR with the end it scores one with, and scores it.
+//!   - FACE=low (or high): a REEF ALGAE taken from the face that has one at that level nearest the
+//!     robot (and the NET or the PROCESSOR it then goes to), the robot first driven out in front of
+//!     it: the REEF's ALGAE are low and high on alternate faces, and the face the robot starts
+//!     facing has a high one, so without this no scene takes a low one (L2) off the REEF.
+//!     START=reeflow is START=reef with FACE=low.
 
 use rapier3d::math::{Pose, Rotation, Vector};
 
@@ -21,13 +26,19 @@ pub struct Script {
     pub name: String, pub angle: f32,
     /// "net" and "processor": start with a REEF ALGAE (START=reef) instead of one off the carpet
     pub from_reef: bool,
+    /// a REEF ALGAE from the nearest face with one at this level (high: true), if set (FACE=)
+    pub face: Option<bool>,
     phase: u8, t0: f32,
+    /// out in front of that face yet
+    approached: bool,
 }
 
 impl Script {
     pub fn new(name: &str, angle: f32) -> Self {
-        let from_reef = std::env::var("START").is_ok_and(|v| v == "reef");
-        Script { name: name.to_string(), angle, from_reef, phase: 0, t0: 0.0 }
+        let start = std::env::var("START").unwrap_or_default();
+        let from_reef = start == "reef" || start == "reeflow";
+        let face = match std::env::var("FACE").as_deref() { Ok("low") => Some(false), Ok("high") => Some(true), _ => if start == "reeflow" { Some(false) } else { None } };
+        Script { name: name.to_string(), angle, from_reef, face, phase: 0, t0: 0.0, approached: false }
     }
 
     /// what the scene starts with
@@ -45,6 +56,38 @@ impl Script {
         let b = &w.physics.bodies[r.body];
         let fwd = *b.rotation() * Vector::X;
         let algae = r.brain.holding().1;
+        // (FACE=: first out in front of the face whose ALGAE is at that level, 1.6 m off it, facing it
+        // with the end it takes one with, so that face is then the nearest: of those, the one nearest
+        // it and where it's going with it after, the NET or the PROCESSOR)
+        if let (Some(level), false) = (self.face, self.approached) {
+            let p = b.translation();
+            let (_, _, faces, _) = w.field.reef(r.alliance);
+            let ball_high = |f: &crate::field::Face| w.pieces.iter().filter(|q| q.kind == Kind::Algae).map(|q| w.physics.bodies[q.body].translation())
+                .filter(|q| (Vector::new(q.x, 0.0, q.z) - Vector::new(f.mid.x, 0.0, f.mid.z)).length() < 0.6)
+                .map(|q| q.y > 1.1).next();
+            let dest = match self.name.as_str() {
+                "net" => w.field.nets.iter().find(|n| n.0 == r.alliance).map(|n| n.1),
+                "processor" => w.field.processors.iter().find(|n| n.0 == r.alliance).map(|n| n.1),
+                _ => None,
+            }.map(|d| Vector::new(d.x, 0.0, d.z)).unwrap_or(Vector::new(p.x, 0.0, p.z));
+            let cost = |f: &crate::field::Face| (f.mid - p).length() + (Vector::new(f.mid.x, 0.0, f.mid.z) - dest).length();
+            if let Some(face) = faces.iter().filter(|f| ball_high(f) == Some(level)).min_by(|a, b| cost(a).total_cmp(&cost(b))) {
+                let spot = face.mid + face.out * (1.6 + r.half_l);
+                let d = Vector::new(spot.x - p.x, 0.0, spot.z - p.z);
+                let n = d.length();
+                if n > 0.1 {
+                    c.vx = d.x / n * 2.5f32.min(n * 3.0); c.vz = d.z / n * 2.5f32.min(n * 3.0);
+                    let want = if r.brain.scores_back() { face.out } else { -face.out };
+                    let yaw = (-fwd.z).atan2(fwd.x);
+                    let mut e = (-want.z).atan2(want.x) - yaw;
+                    while e > std::f32::consts::PI { e -= std::f32::consts::TAU; }
+                    while e < -std::f32::consts::PI { e += std::f32::consts::TAU; }
+                    c.omega = (e * 5.0).clamp(-6.0, 6.0);
+                    return false;
+                }
+            }
+            self.approached = true;
+        }
         // (taking it: lined up; once it's had it, backing off)
         if self.phase == 0 {
             let high = high.unwrap_or_else(|| {
@@ -175,11 +218,17 @@ impl Script {
                     let (spot, face, back) = if self.name == "net" {
                         let (_, mid, _) = w.field.nets.iter().find(|n| n.0 == r.alliance).copied().unwrap();
                         let toward = if mid.x > p.x { Vector::X } else { -Vector::X };
-                        (mid - toward * (crate::field::barge::DEPTH / 2.0 + r.half_l + crate::robot::BUMPER_T + 0.5), toward, r.brain.algae_back(AlgaeAt::Net))
+                        // (raised a quarter meter further off than it shoots from: net_gap)
+                        (mid - toward * (crate::field::barge::DEPTH / 2.0 + r.half_l + crate::robot::BUMPER_T + r.brain.net_gap() + 0.25), toward, r.brain.algae_back(AlgaeAt::Net))
                     } else {
-                        // (its `out` is the way an ALGAE goes through it, off the field)
+                        // (its `out` is the way an ALGAE goes through it, off the field; and across,
+                        // where it holds the ALGAE (processor_side, to its right) on the opening's
+                        // middle)
                         let (_, mid, out) = w.field.processors.iter().find(|n| n.0 == r.alliance).copied().unwrap();
-                        (mid - out * (r.half_l + crate::robot::BUMPER_T + r.brain.processor_gap()), out, r.brain.algae_back(AlgaeAt::Processor))
+                        let back = r.brain.algae_back(AlgaeAt::Processor);
+                        let ahead = if back { -out } else { out };
+                        let right = Vector::new(-ahead.z, 0.0, ahead.x);
+                        (mid - out * (r.half_l + crate::robot::BUMPER_T + r.brain.processor_gap()) - right * r.brain.processor_side(), out, back)
                     };
                     face_yaw(&mut c, if back { -face } else { face });
                     drive(&mut c, Vector::new(spot.x, 0.0, spot.z), 3.0);

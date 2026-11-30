@@ -19,7 +19,10 @@ use rapier3d::math::Vector;
 /// (m/s, turning right-handed about the axis), its tread's give (m) and spring (N/m). A belt: the
 /// way its surface moves (local, unit) instead of an axis.
 #[derive(Debug, Clone, Copy)]
-pub struct Roller { pub axis: Vector, pub center: Vector, pub radius: f32, pub belt: Option<Vector>, pub speed: f32, pub give: f32, pub k: f32, pub press: Vector, pub travel: f32, pub grip: f32, pub suction: bool,
+pub struct Roller { pub axis: Vector, pub center: Vector, pub radius: f32, pub belt: Option<Vector>, pub speed: f32, pub give: f32, pub k: f32, pub press: Vector, pub travel: f32, pub grip: f32,
+    /// its surface's friction on an ALGAE's rubber, if not `grip` (the ALGAE's patches, algae.rs, and
+    /// its core: a tread grips the soft rubber ball and the hard PVC CORAL differently)
+    pub grip_algae: Option<f32>, pub suction: bool,
     /// what turns it, if the robot says (`motor`): without one its surface runs at whatever speed
     /// its group is set to, whatever the load, as an infinitely strong motor would
     pub drive: Option<Drive> }
@@ -68,9 +71,9 @@ pub struct Drive { pub kind: MotorKind, pub ratio: f32, pub count: f32, pub stat
 
 impl Roller {
     /// a roller of radius r turning about `axis` through `center` (its link's frame)
-    pub fn about(axis: Vector, center: Vector, r: f32, give: f32, k: f32) -> Self { Roller { axis: axis.normalize(), center, radius: r, belt: None, speed: 0.0, give, k, press: Vector::ZERO, travel: 0.015, grip: 1.4, suction: false, drive: None } }
+    pub fn about(axis: Vector, center: Vector, r: f32, give: f32, k: f32) -> Self { Roller { axis: axis.normalize(), center, radius: r, belt: None, speed: 0.0, give, k, press: Vector::ZERO, travel: 0.015, grip: 1.4, grip_algae: None, suction: false, drive: None } }
     /// a belt (or a plate of wheels) whose surface moves along `dir` (its link's frame)
-    pub fn belt(dir: Vector, give: f32, k: f32) -> Self { Roller { axis: Vector::X, center: Vector::ZERO, radius: 0.0, belt: Some(dir.normalize()), speed: 0.0, give, k, press: Vector::ZERO, travel: 0.015, grip: 1.4, suction: false, drive: None } }
+    pub fn belt(dir: Vector, give: f32, k: f32) -> Self { Roller { axis: Vector::X, center: Vector::ZERO, radius: 0.0, belt: Some(dir.normalize()), speed: 0.0, give, k, press: Vector::ZERO, travel: 0.015, grip: 1.4, grip_algae: None, suction: false, drive: None } }
 
     /// the way its tread gives when a piece presses on it (its link's frame: from the piece toward
     /// the roller): it rides on a slide that way, sprung (k), rigid every other way
@@ -79,6 +82,9 @@ impl Roller {
     pub fn travel(mut self, t: f32) -> Self { self.travel = t; self }
     /// its surface's friction (1.4, a grippy tread, unless set: a sprung plate is slicker)
     pub fn grip(mut self, g: f32) -> Self { self.grip = g; self }
+    /// its surface's friction on an ALGAE, where it isn't `grip`: `grip` is then what it has on
+    /// everything else (a CORAL)
+    pub fn grip_algae(mut self, g: f32) -> Self { self.grip_algae = Some(g); self }
     /// a suction cup, not a roller: its surface doesn't move; run (speed over 0.5), a piece it's
     /// against is held to it where it touches, as the vacuum holds it, until it's switched off
     pub fn suction(mut self) -> Self { self.suction = true; self }

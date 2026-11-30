@@ -18,6 +18,13 @@ pub struct Hooks<'a>(pub &'a Rollers);
 impl PhysicsHooks for Hooks<'_> {
     fn modify_solver_contacts(&self, ctx: &mut ContactModificationContext) {
         if crate::algae::neutralize(ctx) { return }
+        // (an ALGAE's core on a roller with its own grip on an ALGAE: that grip, combined with the
+        // core's as the patches' is (Max))
+        let core = |h: ColliderHandle| ctx.colliders.get(h).is_some_and(|c| c.user_data == crate::algae::CORE);
+        let ga = if core(ctx.collider1) { self.0.get(ctx.collider2) } else if core(ctx.collider2) { self.0.get(ctx.collider1) } else { None }.and_then(|r| r.grip_algae);
+        if let Some(g) = ga {
+            if let Some(m) = ctx.rigid_mut() { *m.friction = g.max(crate::algae::MU); }
+        }
         self.0.modify_solver_contacts(ctx);
     }
 }

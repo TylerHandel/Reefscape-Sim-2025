@@ -1,5 +1,6 @@
 //! Runs a scripted scene headless and prints how it goes: SCENE=<intake|station|score2..4|algaelow|
-//! algaehigh> ROBOT=<key> ANGLE=<deg> SECONDS=<s>
+//! algaehigh|groundalgae|net|processor> ROBOT=<key> ANGLE=<deg> SECONDS=<s> (START=reef|reeflow,
+//! FACE=low|high: script.rs)
 use sim::rapier3d::math::Vector;
 use sim::script::Script;
 use sim::World;
@@ -86,6 +87,21 @@ fn main() {
                 let algae_awake = w.pieces.iter().filter(|p| p.kind == sim::pieces::Kind::Algae && !w.physics.bodies[p.body].is_sleeping()).count();
                 let patches: usize = w.pieces.iter().filter(|p| p.kind == sim::pieces::Kind::Algae).map(|p| w.soft.patches(p.body).len()).sum();
                 println!("   joints {} awake dynamic bodies {} awake ALGAE {} patches {}", w.physics.impulse_joints.iter().count(), awake, algae_awake, patches);
+            }
+            // (SLIDES=1: each sprung roller's place on its slide, in its slide's frame: along it (m, +
+            // the way it gives), and off it, which its joint should keep at nothing)
+            if std::env::var("SLIDES").is_ok() {
+                let mut out = Vec::new();
+                for &wb in &r.wheel_bodies {
+                    for (h1, h2, _, j) in w.physics.impulse_joints.attached_joints(wb) {
+                        if h2 != wb || j.data.locked_axes != sim::rapier3d::prelude::JointAxesMask::LOCKED_PRISMATIC_AXES { continue }
+                        let f1 = w.physics.bodies[h1].position() * j.data.local_frame1;
+                        let f2 = w.physics.bodies[h2].position() * j.data.local_frame2;
+                        let d = f1.inverse() * f2.translation;
+                        out.push(format!("{}:({:.3},{:.3},{:.3})", w.physics.bodies[wb].colliders()[0].into_raw_parts().0, d.x, d.y, d.z));
+                    }
+                }
+                println!("   slides {}", out.join(" "));
             }
             if std::env::var("LAG").is_ok() {
                 let mut worst = (0.0f32, 0.0f32);

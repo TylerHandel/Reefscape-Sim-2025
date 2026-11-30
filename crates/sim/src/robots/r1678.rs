@@ -548,6 +548,9 @@ impl Brain for Citrus {
     // the PROCESSOR; into the NET forward, over its front)
     fn algae_back(&self, at: crate::robot::AlgaeAt) -> bool { at != crate::robot::AlgaeAt::Net }
     fn processor_gap(&self) -> f32 { if self.proc_in { 0.0 } else { 0.4 } }
+    // (at the NET, its middle where their code shoots from: distanceFromMidlineNetScore, 34 in off
+    // the midline, its front in under the BARGE's side)
+    fn net_gap(&self) -> f32 { 34.0 * crate::field::IN - crate::field::barge::DEPTH / 2.0 - HALF - crate::robot::BUMPER_T }
     // (off the carpet, lined up so the ball comes up into the mouth's middle, `ALGAE_Z` to its right;
     // at the REEF, its middle on the face's, as their auto-align puts it (FieldLayout
     // .getAlgaeReefIntakePose: no offset across), the ALGAE met by the wheels on their side of the mouth)

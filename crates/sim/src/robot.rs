@@ -191,6 +191,12 @@ pub trait Brain: Send + Sync {
     fn algae_side(&self) -> f32 { 0.0 }
     /// how far off the PROCESSOR's wall its bumpers stop to put an ALGAE through it (m)
     fn processor_gap(&self) -> f32 { 0.4 }
+    /// where across its width it holds an ALGAE as it puts it into the PROCESSOR: how far to its
+    /// right (m, its +z) of its middle; the driver lines that up with the opening's middle
+    fn processor_side(&self) -> f32 { 0.0 }
+    /// how far off the BARGE (its side, half its depth from the midline) its bumpers stop to shoot
+    /// an ALGAE into the NET (m; negative: in under the BARGE's truss, which it clears)
+    fn net_gap(&self) -> f32 { 0.25 }
 }
 
 /// How a robot is built: its frame, its drive, and its mechanisms (made by a team module)
@@ -481,7 +487,9 @@ impl Robot {
                     if oc.user_data == crate::algae::SHELL { continue }
                     let Some(ob) = oc.parent() else { continue };
                     let obody = &physics.bodies[ob];
-                    let mu = CoefficientCombineRule::combine(r.grip, oc.friction(), CoefficientCombineRule::Max, oc.friction_combine_rule());
+                    // (an ALGAE's core: the roller's grip on an ALGAE)
+                    let g = if oc.user_data == crate::algae::CORE { r.grip_algae.unwrap_or(r.grip) } else { r.grip };
+                    let mu = CoefficientCombineRule::combine(g, oc.friction(), CoefficientCombineRule::Max, oc.friction_combine_rule());
                     for man in pair.manifolds() {
                         for pt in &man.points {
                             if pt.data.impulse <= 0.0 { continue }
