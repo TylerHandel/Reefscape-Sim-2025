@@ -1,0 +1,80 @@
+2910	intake	20	20	2.06
+2910	intake fast	10	20	1.56
+2910	station	19	20	5.18
+2910	L1	16	20	4.00
+2910	L2	17	20	4.48
+2910	L3	15	20	4.17
+2910	L4	13	20	4.59
+2910	L1 turned	7	20	5.02
+2910	L2 turned	12	20	5.06
+2910	L3 turned	11	20	4.66
+2910	L4 turned	16	20	5.18
+2910	algae high	20	20	3.13
+2910	algae low	0	20	
+2910	algae ground	20	20	2.12
+2910	net	20	20	7.70
+2910	processor	20	20	7.11
+2910	net reef	20	20	8.76
+2910	processor reef	1	20	8.06
+2910	net reef low	0	20	
+2910	processor reef low	0	20	
+5940	intake	17	20	3.01
+5940	intake fast	20	20	2.02
+5940	station	15	20	7.63
+5940	L1	17	20	5.56
+5940	L2	20	20	6.04
+5940	L3	18	20	5.96
+5940	L4	19	20	5.99
+5940	L1 turned	20	20	5.15
+5940	L2 turned	17	20	5.42
+5940	L3 turned	20	20	5.78
+5940	L4 turned	20	20	6.30
+5940	algae high	15	20	3.89
+5940	algae low	14	20	4.84
+5940	algae ground	20	20	2.75
+5940	net	6	20	8.54
+5940	processor	5	20	8.38
+5940	net reef	20	20	10.32
+5940	processor reef	20	20	9.02
+5940	net reef low	12	20	10.34
+5940	processor reef low	18	20	10.58
+1678	intake	20	20	2.18
+1678	intake fast	20	20	1.53
+1678	station	16	20	6.80
+1678	L1	12	20	5.35
+1678	L2	20	20	5.08
+1678	L3	20	20	4.99
+1678	L4	20	20	5.31
+1678	L1 turned	10	20	5.57
+1678	L2 turned	9	20	5.10
+1678	L3 turned	19	20	5.21
+1678	L4 turned	17	20	5.29
+1678	algae high	20	20	3.88
+1678	algae low	20	20	4.91
+1678	algae ground	18	20	3.80
+1678	net	0	20	
+1678	processor	8	20	7.79
+1678	net reef	0	20	
+1678	processor reef	0	20	
+1678	net reef low	0	20	
+1678	processor reef low	0	20	
+1690	intake	17	20	2.73
+1690	intake fast	17	20	1.92
+1690	station	12	20	8.22
+1690	L1	18	20	5.58
+1690	L2	17	20	5.43
+1690	L3	18	20	5.44
+1690	L4	19	20	5.61
+1690	L1 turned	19	20	6.25
+1690	L2 turned	18	20	6.13
+1690	L3 turned	19	20	6.13
+1690	L4 turned	20	20	6.11
+1690	algae high	20	20	2.81
+1690	algae low	20	20	3.90
+1690	algae ground	20	20	2.10
+1690	net	20	20	6.83
+1690	processor	20	20	6.39
+1690	net reef	20	20	7.75
+1690	processor reef	20	20	7.16
+1690	net reef low	20	20	8.62
+1690	processor reef low	20	20	7.78

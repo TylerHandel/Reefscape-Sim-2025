@@ -27,6 +27,36 @@ use crate::pieces::{self, Kind, Piece};
 use crate::robot::{At, Command, Side};
 use crate::world::{Scored, World};
 
+/// How a scene is run: what the examples take from the environment (START, FACE, FLIP), and what a
+/// test run varies from one seed to the next (examples/bench.rs)
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Opts {
+    /// "net" and "processor": start with a REEF ALGAE instead of one off the carpet (START=reef)
+    pub from_reef: bool,
+    /// a REEF ALGAE from the nearest face with one at this level (high: true) (FACE=)
+    pub face: Option<bool>,
+    /// the robot starts turned half round (FLIP=1)
+    pub flip: bool,
+    /// how fast the scripted driver drives at a piece on the carpet (m/s), if not the scene's own
+    /// gentle 0.45 to 0.6
+    pub approach: Option<f32>,
+    /// where the piece on the carpet lies: how far ahead of the robot (m), if not the scene's own,
+    /// and how far to the robot's right of straight ahead (m)
+    pub ahead: Option<f32>,
+    pub aside: f32,
+}
+
+impl Opts {
+    /// as the environment says (START, FACE, FLIP)
+    pub fn from_env() -> Self {
+        let start = std::env::var("START").unwrap_or_default();
+        let from_reef = start == "reef" || start == "reeflow";
+        let face = match std::env::var("FACE").as_deref() { Ok("low") => Some(false), Ok("high") => Some(true), _ => if start == "reeflow" { Some(false) } else { None } };
+        let flip = std::env::var("FLIP").is_ok_and(|v| v == "1");
+        Opts { from_reef, face, flip, ..Default::default() }
+    }
+}
+
 pub struct Script {
     pub name: String, pub angle: f32,
     /// "net" and "processor": start with a REEF ALGAE (START=reef) instead of one off the carpet
@@ -38,16 +68,20 @@ pub struct Script {
     approached: bool,
     /// FLIP=1 (above)
     flip: bool,
+    /// the scripted driver's speed at a piece on the carpet, and where that piece lies (Opts)
+    approach: Option<f32>, ahead: Option<f32>, aside: f32,
 }
 
 impl Script {
-    pub fn new(name: &str, angle: f32) -> Self {
-        let start = std::env::var("START").unwrap_or_default();
-        let from_reef = start == "reef" || start == "reeflow";
-        let face = match std::env::var("FACE").as_deref() { Ok("low") => Some(false), Ok("high") => Some(true), _ => if start == "reeflow" { Some(false) } else { None } };
-        let flip = std::env::var("FLIP").is_ok_and(|v| v == "1");
-        Script { name: name.to_string(), angle, from_reef, face, phase: 0, t0: 0.0, approached: false, flip }
+    pub fn new(name: &str, angle: f32) -> Self { Self::with(name, angle, Opts::from_env()) }
+
+    pub fn with(name: &str, angle: f32, o: Opts) -> Self {
+        Script { name: name.to_string(), angle, from_reef: o.from_reef, face: o.face, phase: 0, t0: 0.0, approached: false, flip: o.flip, approach: o.approach, ahead: o.ahead, aside: o.aside }
     }
+
+    /// whether the scene's driver has done all it does (a REEF ALGAE taken and backed off with; a
+    /// CORAL or an ALGAE scored and let go of)
+    pub fn finished(&self) -> bool { (self.phase >= 3 && !(self.name == "net" || self.name == "processor")) || self.phase >= 13 }
 
     /// what the scene starts with
     pub fn setup(&self, w: &mut World, ri: usize) {
@@ -55,8 +89,8 @@ impl Script {
             let ahead = self.name == "intake" || self.name.starts_with("score") || self.name.starts_with("raise") || self.name == "groundalgae" || ((self.name == "net" || self.name == "processor") && !self.from_reef);
             turn_around(w, ri, if ahead { 1.6 } else { 0.0 });
         }
-        if self.name == "intake" || self.name.starts_with("score") || self.name.starts_with("raise") { coral_ahead(w, ri, 1.25, self.angle); }
-        if self.name == "groundalgae" || ((self.name == "net" || self.name == "processor") && !self.from_reef) { algae_ahead(w, ri, 1.4); }
+        if self.name == "intake" || self.name.starts_with("score") || self.name.starts_with("raise") { coral_at(w, ri, self.ahead.unwrap_or(1.25), self.aside, self.angle); }
+        if self.name == "groundalgae" || ((self.name == "net" || self.name == "processor") && !self.from_reef) { algae_at(w, ri, self.ahead.unwrap_or(1.4), self.aside); }
     }
 
     /// From the REEF's nearest face: lined up on its ALGAE, taken at its level (`high`: the scene's
@@ -151,7 +185,7 @@ impl Script {
             c.omega = (e * 5.0).clamp(-6.0, 6.0);
         };
         match self.name.as_str() {
-            "intake" => { c.intake = !holding; if t > 0.6 && !holding { c.vx = fwd.x * 0.45; c.vz = fwd.z * 0.45; } }
+            "intake" => { let v = self.approach.unwrap_or(0.45); c.intake = !holding; if t > 0.6 && !holding { c.vx = fwd.x * v; c.vz = fwd.z * v; } }
             "station" => {
                 let st = w.field.stations.iter().filter(|s| s.alliance == r.alliance).min_by(|a, b| (a.mid - p).length().total_cmp(&(b.mid - p).length())).copied().unwrap();
                 // (facing it, a robot's half-length off the face)
@@ -163,16 +197,18 @@ impl Script {
             // ("raise<L>": as "intake", then raise to L<L> standing still: the mechanism alone)
             s if s.starts_with("raise") => {
                 let level: u8 = s[5..].parse().unwrap_or(4);
+                let v = self.approach.unwrap_or(0.6);
                 c.intake = !holding && self.phase == 0;
-                if t > 0.6 && !holding && self.phase == 0 { c.vx = fwd.x * 0.6; c.vz = fwd.z * 0.6; }
+                if t > 0.6 && !holding && self.phase == 0 { c.vx = fwd.x * v; c.vz = fwd.z * v; }
                 if holding && self.phase == 0 { self.phase = 1; self.t0 = t; }
                 if self.phase == 1 && t > self.t0 + 1.0 { c.level = Some(level); self.phase = 2; }
             }
             s if s.starts_with("score") => {
                 let level: u8 = s[5..].parse().unwrap_or(4);
                 if self.phase == 0 {
+                    let v = self.approach.unwrap_or(0.6);
                     c.intake = !holding;
-                    if t > 0.6 && !holding { c.vx = fwd.x * 0.6; c.vz = fwd.z * 0.6; }
+                    if t > 0.6 && !holding { c.vx = fwd.x * v; c.vz = fwd.z * v; }
                     if holding { self.phase = 1; self.t0 = t; }
                 } else if self.phase == 1 && self.flip && (t < self.t0 + 0.4 || (t < self.t0 + 1.5 && r.joints.iter().any(|j| (j.q - j.target.clamp(j.lo, j.hi)).abs() > 0.05))) {
                     // (FLIP: stopped a moment, the mechanism come to where it carries the CORAL,
@@ -220,14 +256,15 @@ impl Script {
                             let to = Vector::new(ball.x - p.x, 0.0, ball.z - p.z).normalize_or_zero();
                             face_yaw(&mut c, -to);
                             if t > 0.6 && fwd.dot(to) < -0.98 {
-                                c.vx = -fwd.x * 0.6; c.vz = -fwd.z * 0.6;
+                                let v = self.approach.unwrap_or(0.6);
+                                c.vx = -fwd.x * v; c.vz = -fwd.z * v;
                                 if side != 0.0 {
                                     let off = Vector::new(ball.x - p.x, 0.0, ball.z - p.z).dot(right);
                                     c.vx += right.x * (off * 3.0).clamp(-0.4, 0.4); c.vz += right.z * (off * 3.0).clamp(-0.4, 0.4);
                                 }
                             }
                         }
-                    } else if t > 0.6 && !algae { c.vx = fwd.x * 0.6; c.vz = fwd.z * 0.6; }
+                    } else if t > 0.6 && !algae { let v = self.approach.unwrap_or(0.6); c.vx = fwd.x * v; c.vz = fwd.z * v; }
                     if algae && self.name != "groundalgae" { self.phase = 10; self.t0 = t; }
                 } else {
                     // (to the NET from our side of the BARGE, or to the PROCESSOR, with the end it
@@ -269,20 +306,27 @@ impl Script {
 }
 
 /// an ALGAE on the carpet `ahead` m in front of robot `ri`
-pub fn algae_ahead(w: &mut World, ri: usize, ahead: f32) {
+pub fn algae_ahead(w: &mut World, ri: usize, ahead: f32) { algae_at(w, ri, ahead, 0.0) }
+
+/// an ALGAE on the carpet `ahead` m in front of robot `ri` and `aside` m to its right
+pub fn algae_at(w: &mut World, ri: usize, ahead: f32, aside: f32) {
     let b = &w.physics.bodies[w.robots[ri].body];
-    let at = b.translation() + *b.rotation() * Vector::X * ahead + Vector::Y * (pieces::ALGAE_R + 0.002);
+    let at = b.translation() + *b.rotation() * (Vector::X * ahead + Vector::Z * aside) + Vector::Y * (pieces::ALGAE_R + 0.002);
     let g = pieces::algae(&mut w.physics, at);
     w.pieces.push(Piece { kind: Kind::Algae, body: g });
     w.scored.push(Scored::No);
 }
 
 /// a CORAL on the carpet `ahead` m in front of robot `ri`, turned `deg` from lengthwise
-pub fn coral_ahead(w: &mut World, ri: usize, ahead: f32, deg: f32) {
+pub fn coral_ahead(w: &mut World, ri: usize, ahead: f32, deg: f32) { coral_at(w, ri, ahead, 0.0, deg) }
+
+/// a CORAL on the carpet `ahead` m in front of robot `ri` and `aside` m to its right, turned `deg`
+/// from lengthwise
+pub fn coral_at(w: &mut World, ri: usize, ahead: f32, aside: f32, deg: f32) {
     let b = &w.physics.bodies[w.robots[ri].body];
     let (p, q) = (b.translation(), *b.rotation());
     let fwd = q * Vector::X;
-    let at = p + fwd * ahead + Vector::Y * (pieces::CORAL_OR + 0.002);
+    let at = p + fwd * ahead + q * Vector::Z * aside + Vector::Y * (pieces::CORAL_OR + 0.002);
     let yaw = (-fwd.z).atan2(fwd.x) + deg.to_radians();
     let c = pieces::coral(&mut w.physics, Pose::from_parts(at, Rotation::from_rotation_y(yaw)));
     w.pieces.push(Piece { kind: Kind::Coral, body: c });
@@ -292,12 +336,19 @@ pub fn coral_ahead(w: &mut World, ri: usize, ahead: f32, deg: f32) {
 /// robot `ri` turned half round about its middle and moved `by` m the way it faced: its chassis, its
 /// links and its rollers' own bodies all moved together, as one rigid thing
 pub fn turn_around(w: &mut World, ri: usize, by: f32) {
+    let pose = w.robots[ri].pose(&w.physics);
+    let f = pose.rotation * Vector::X;
+    shift(w, ri, Vector::new(f.x, 0.0, f.z).normalize_or_zero() * by, std::f32::consts::PI);
+}
+
+/// robot `ri` moved by `by` (world, level) and turned `yaw` about its middle, before the match starts:
+/// its chassis, its links and its rollers' own bodies all moved together, as one rigid thing
+pub fn shift(w: &mut World, ri: usize, by: Vector, yaw: f32) {
     let r = &w.robots[ri];
     let pose = r.pose(&w.physics);
     let c = pose.translation;
-    let f = pose.rotation * Vector::X;
-    let to = c + Vector::new(f.x, 0.0, f.z).normalize_or_zero() * by;
-    let turn = Pose::from_translation(to) * Pose::from_rotation(Rotation::from_rotation_y(std::f32::consts::PI)) * Pose::from_translation(-c);
+    let to = c + by;
+    let turn = Pose::from_translation(to) * Pose::from_rotation(Rotation::from_rotation_y(yaw)) * Pose::from_translation(-c);
     let bodies: Vec<_> = std::iter::once(r.body).chain(r.links.iter().map(|l| l.body)).chain(r.wheel_bodies.iter().copied()).collect();
     for h in bodies {
         let b = &mut w.physics.bodies[h];

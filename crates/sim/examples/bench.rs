@@ -1,0 +1,228 @@
+//! The test run: every robot through every task, many times over, each time from a slightly
+//! different start, and one table of how often each task works and how long it takes.
+//!
+//!   cargo run --release -p sim --example bench              every robot, 20 seeds a task
+//!   ROBOTS=2910,5940 TASKS=intake,L4 SEEDS=40 ...           a part of it
+//!   SAVE=<file>     write the table (tab-separated) there
+//!   AGAINST=<file>  compare with one saved before: each task's passes then, beside its passes now
+//!   ONLY=<robot>:<task>:<seed> (TRACE=1)                    one run, said in full (and step by step)
+//!   JOBS=<n>        how many run at once (every core, unless set)
+//!
+//! The solver's settings stay the game's own. What changes from seed to seed is what a driver
+//! meets: where the robot starts (within 12 cm and 8 degrees), where the piece on the carpet lies
+//! (15 cm nearer or further, 5 cm aside) and how it's turned (any way round), and how fast the
+//! robot's driven at it. Seed 0 is the scene as it's always been (scene.rs). A run stops as soon
+//! as its task is done and has stayed done a moment; one that never gets there runs its time out.
+//!
+//! The tasks:
+//!   - `intake`, `intake fast`: a CORAL off the carpet, driven at gently (0.45 to 0.7 m/s) or as a
+//!     driver in a hurry does (1.2 to 2.2 m/s): held 2 s;
+//!   - `station`: a CORAL from the CORAL STATION: held 2 s;
+//!   - `L1`..`L4`: a CORAL taken off the carpet, then scored on the REEF's nearest face at that
+//!     level (the REEF's ALGAE off it first, as a partner would have): on it 2 s after;
+//!     `L1 turned`..`L4 turned`: the same starting turned half round, so a robot that scores with
+//!     either end uses its other one, and one that scores with one end turns back round;
+//!   - `algae high`, `algae low`: an ALGAE off the REEF (a face with one at that level), backed
+//!     off with, held 2 s; `algae ground`: one off the carpet;
+//!   - `net`, `processor`: one off the carpet, into the NET or the PROCESSOR; `net reef`,
+//!     `processor reef`: one off the REEF first (a high one; `... low`: a low one).
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+use sim::pieces::Kind;
+use sim::rapier3d::math::Vector;
+use sim::script::{self, Opts, Script};
+use sim::World;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Judge { HoldCoral, Coral(usize), HoldAlgae, Net, Processor }
+
+#[derive(Clone)]
+struct Task {
+    name: &'static str,
+    scene: &'static str,
+    opts: Opts,
+    secs: f32,
+    judge: Judge,
+    /// the REEF's ALGAE taken off first
+    clear_reef: bool,
+    /// how fast the scripted driver drives at a piece on the carpet (m/s, from..to), if the task
+    /// sets it
+    approach: Option<[f32; 2]>,
+}
+
+fn tasks() -> Vec<Task> {
+    let t = |name, scene, secs, judge| Task { name, scene, opts: Opts::default(), secs, judge, clear_reef: false, approach: None };
+    let mut v = vec![
+        Task { approach: Some([0.45, 0.7]), ..t("intake", "intake", 8.0, Judge::HoldCoral) },
+        Task { approach: Some([1.2, 2.2]), ..t("intake fast", "intake", 8.0, Judge::HoldCoral) },
+        t("station", "station", 16.0, Judge::HoldCoral),
+    ];
+    for (l, (name, scene)) in [("L1", "score1"), ("L2", "score2"), ("L3", "score3"), ("L4", "score4")].into_iter().enumerate() {
+        v.push(Task { clear_reef: true, ..t(name, scene, 12.0, Judge::Coral(l)) });
+    }
+    for (l, (name, scene)) in [("L1 turned", "score1"), ("L2 turned", "score2"), ("L3 turned", "score3"), ("L4 turned", "score4")].into_iter().enumerate() {
+        v.push(Task { clear_reef: true, opts: Opts { flip: true, ..Default::default() }, ..t(name, scene, 14.0, Judge::Coral(l)) });
+    }
+    let reef = |high: bool| Opts { from_reef: true, face: Some(high), ..Default::default() };
+    v.push(Task { opts: Opts { face: Some(true), ..Default::default() }, ..t("algae high", "algaehigh", 12.0, Judge::HoldAlgae) });
+    v.push(Task { opts: Opts { face: Some(false), ..Default::default() }, ..t("algae low", "algaelow", 15.0, Judge::HoldAlgae) });
+    v.push(t("algae ground", "groundalgae", 10.0, Judge::HoldAlgae));
+    v.push(t("net", "net", 14.0, Judge::Net));
+    v.push(t("processor", "processor", 14.0, Judge::Processor));
+    v.push(Task { opts: reef(true), ..t("net reef", "net", 14.0, Judge::Net) });
+    v.push(Task { opts: reef(true), ..t("processor reef", "processor", 14.0, Judge::Processor) });
+    v.push(Task { opts: reef(false), ..t("net reef low", "net", 17.0, Judge::Net) });
+    v.push(Task { opts: reef(false), ..t("processor reef low", "processor", 17.0, Judge::Processor) });
+    v
+}
+
+/// xorshift64*, seeded from what the run is (so a task's seeds don't change when tasks are added)
+struct Rng(u64);
+impl Rng {
+    fn new(robot: &str, task: &str, seed: u64) -> Self {
+        let mut h = 0xcbf29ce484222325u64;
+        for b in robot.bytes().chain([0u8]).chain(task.bytes()).chain(seed.to_le_bytes()) { h ^= b as u64; h = h.wrapping_mul(0x100000001b3); }
+        let mut r = Rng(h | 1);
+        for _ in 0..4 { r.next(); }
+        r
+    }
+    fn next(&mut self) -> u64 { self.0 ^= self.0 >> 12; self.0 ^= self.0 << 25; self.0 ^= self.0 >> 27; self.0.wrapping_mul(0x2545F4914F6CDD1D) }
+    fn range(&mut self, lo: f32, hi: f32) -> f32 { lo + (hi - lo) * ((self.next() >> 40) as f32 / (1u64 << 24) as f32) }
+}
+
+struct Run {
+    pass: bool,
+    /// when what it was to do was first done (s from the start), if it was; and when it first held
+    /// its piece
+    at: Option<f32>,
+    held: Option<f32>,
+    /// what the seed made of it, for saying a failure over again
+    note: String,
+}
+
+fn run(robot: &str, task: &Task, seed: u64, trace: bool) -> Run {
+    let mut rng = Rng::new(robot, task.name, seed);
+    let mut w = World::new(vec![sim::robots::build(robot)], vec![]);
+    if task.clear_reef {
+        for (i, p) in w.pieces.iter().enumerate() {
+            let b = &mut w.physics.bodies[p.body];
+            if p.kind == Kind::Algae && b.translation().y > 0.5 { b.set_translation(Vector::new(40.0 + i as f32, 0.3, 0.0), true); }
+        }
+    }
+    let mut o = task.opts;
+    let mut angle = 0.0f32;
+    let mut note = String::from("as the scene");
+    if let Some([lo, _]) = task.approach { o.approach = Some(lo); }
+    if seed > 0 {
+        let by = Vector::new(rng.range(-0.12, 0.12), 0.0, rng.range(-0.12, 0.12));
+        let yaw = rng.range(-8.0, 8.0);
+        script::shift(&mut w, 0, by, yaw.to_radians());
+        let nominal = if task.scene == "groundalgae" || task.scene == "net" || task.scene == "processor" { 1.4 } else { 1.25 };
+        let ahead = nominal + rng.range(-0.15, 0.15);
+        o.ahead = Some(ahead);
+        o.aside = rng.range(-0.05, 0.05);
+        angle = rng.range(-180.0, 180.0);
+        if let Some([lo, hi]) = task.approach { o.approach = Some(rng.range(lo, hi)); }
+        note = format!("start moved ({:.2}, {:.2}) m and {:.0} deg; piece {:.2} m ahead, {:.2} aside, turned {:.0} deg{}", by.x, by.z, yaw, ahead, o.aside, angle,
+            o.approach.map(|v| format!("; driven at it at {v:.2} m/s")).unwrap_or_default());
+    }
+    let mut s = Script::with(task.scene, angle, o);
+    s.setup(&mut w, 0);
+    w.start();
+    let cam_right = Vector::new(0.0, 0.0, 1.0);
+    let n = (task.secs * 120.0) as usize;
+    // (how long it's been done without a break, and when that began)
+    let mut since: Option<f32> = None;
+    let mut held: Option<f32> = None;
+    let stay = match task.judge { Judge::Net | Judge::Processor => 0.3, _ => 2.0 };
+    for i in 0..n {
+        let c = s.command(&w, 0, cam_right);
+        w.robots[0].cmd = c;
+        w.step();
+        let r = &w.robots[0];
+        let (coral, algae) = r.brain.holding();
+        let p = w.physics.bodies[r.body].translation();
+        // (an ALGAE it says it holds is one off the carpet, within its reach)
+        let with_it = || w.pieces.iter().filter(|q| q.kind == Kind::Algae).map(|q| w.physics.bodies[q.body].translation())
+            .any(|q| q.y > sim::pieces::ALGAE_R + 0.03 && Vector::new(q.x - p.x, 0.0, q.z - p.z).length() < 1.2);
+        let done = match task.judge {
+            Judge::HoldCoral => coral,
+            Judge::Coral(l) => w.score.coral[0][l] >= 1 && !coral,
+            Judge::HoldAlgae => algae && with_it() && (task.scene == "groundalgae" || s.finished()),
+            Judge::Net => w.score.algae_net[0] >= 1,
+            Judge::Processor => w.score.algae_processor[0] >= 1,
+        };
+        if held.is_none() && match task.judge { Judge::HoldCoral | Judge::Coral(_) => coral, _ => algae } { held = Some(w.time); }
+        since = if done { since.or(Some(w.time)) } else { None };
+        if trace && i % 60 == 0 {
+            let js: Vec<String> = r.joints.iter().map(|j| format!("{}={:.2}", j.name, j.q)).collect();
+            println!("  t {:.1} at ({:.2},{:.2}) {} holding {:?} score {} done {}", w.time, p.x, p.z, js.join(" "), (coral, algae), w.score.blue, done);
+        }
+        if since.is_some_and(|t0| w.time - t0 >= stay) { return Run { pass: true, at: since, held, note }; }
+    }
+    Run { pass: false, at: None, held, note }
+}
+
+fn main() {
+    let all = tasks();
+    let robots: Vec<String> = std::env::var("ROBOTS").map(|v| v.split(',').map(|s| s.trim().to_string()).collect()).unwrap_or_else(|_| ["2910", "5940", "1678", "1690"].map(String::from).to_vec());
+    let want: Option<Vec<String>> = std::env::var("TASKS").ok().map(|v| v.split(',').map(|s| s.trim().to_string()).collect());
+    let seeds: u64 = std::env::var("SEEDS").ok().and_then(|v| v.parse().ok()).unwrap_or(20);
+    if let Ok(only) = std::env::var("ONLY") {
+        let part: Vec<&str> = only.split(':').collect();
+        let (Some(task), Some(seed)) = (all.iter().find(|t| Some(&t.name) == part.get(1)), part.get(2).and_then(|v| v.parse().ok())) else { eprintln!("ONLY=<robot>:<task>:<seed>"); std::process::exit(2) };
+        let r = run(part[0], task, seed, std::env::var("TRACE").is_ok());
+        println!("{} {} seed {}: {} ({}){}{}", part[0], task.name, seed, if r.pass { "pass" } else { "FAIL" }, r.note,
+            r.held.map(|t| format!("; held its piece at {t:.1} s")).unwrap_or_default(), r.at.map(|t| format!("; done at {t:.1} s")).unwrap_or_default());
+        return;
+    }
+    let tasks: Vec<Task> = all.into_iter().filter(|t| want.as_ref().is_none_or(|w| w.iter().any(|n| n == t.name))).collect();
+    // every run there is, shared out among the workers
+    let jobs: Vec<(usize, usize, u64)> = (0..robots.len()).flat_map(|r| (0..tasks.len()).flat_map(move |t| (0..seeds).map(move |s| (r, t, s)))).collect();
+    let next = AtomicUsize::new(0);
+    let out: Mutex<Vec<Option<Run>>> = Mutex::new((0..jobs.len()).map(|_| None).collect());
+    let workers = std::env::var("JOBS").ok().and_then(|v| v.parse().ok()).unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4));
+    let started = std::time::Instant::now();
+    std::thread::scope(|sc| {
+        for _ in 0..workers {
+            sc.spawn(|| loop {
+                let k = next.fetch_add(1, Ordering::Relaxed);
+                let Some(&(r, t, s)) = jobs.get(k) else { break };
+                let res = run(&robots[r], &tasks[t], s, false);
+                out.lock().unwrap()[k] = Some(res);
+            });
+        }
+    });
+    let out = out.into_inner().unwrap();
+    let before: Vec<(String, String, u32, u32)> = std::env::var("AGAINST").ok().and_then(|f| std::fs::read_to_string(f).ok()).map(|s| s.lines().filter_map(|l| {
+        let c: Vec<&str> = l.split('\t').collect();
+        Some((c.first()?.to_string(), c.get(1)?.to_string(), c.get(2)?.parse().ok()?, c.get(3)?.parse().ok()?))
+    }).collect()).unwrap_or_default();
+    let mut saved = String::new();
+    let fails = std::env::var("FAILS").is_ok();
+    for (ri, robot) in robots.iter().enumerate() {
+        println!("{robot}");
+        let (mut passes, mut total) = (0u32, 0u32);
+        for (ti, task) in tasks.iter().enumerate() {
+            let runs: Vec<(u64, &Run)> = jobs.iter().zip(&out).filter(|(j, _)| j.0 == ri && j.1 == ti).map(|(j, r)| (j.2, r.as_ref().unwrap())).collect();
+            let ok = runs.iter().filter(|(_, r)| r.pass).count() as u32;
+            let n = runs.len() as u32;
+            let times: Vec<f32> = runs.iter().filter_map(|(_, r)| r.at.filter(|_| r.pass)).collect();
+            let mean = if times.is_empty() { None } else { Some(times.iter().sum::<f32>() / times.len() as f32) };
+            let got = runs.iter().filter(|(_, r)| r.held.is_some()).count();
+            let was = before.iter().find(|b| &b.0 == robot && b.1 == task.name).map(|b| format!("  (was {}/{})", b.2, b.3)).unwrap_or_default();
+            let extra = if matches!(task.judge, Judge::Coral(_) | Judge::Net | Judge::Processor) { format!("  had its piece in {got}") } else { String::new() };
+            println!("  {:<20} {:>3}/{:<3} {:>7}{}{}", task.name, ok, n, mean.map(|t| format!("{t:.1} s")).unwrap_or_else(|| "-".into()), extra, was);
+            if fails {
+                for (seed, r) in runs.iter().filter(|(_, r)| !r.pass) { println!("      seed {seed}: {}{}", r.note, r.held.map(|t| format!("; held its piece at {t:.1} s")).unwrap_or_default()); }
+            }
+            saved += &format!("{robot}\t{}\t{ok}\t{n}\t{}\n", task.name, mean.map(|t| format!("{t:.2}")).unwrap_or_default());
+            passes += ok; total += n;
+        }
+        println!("  {:<20} {:>3}/{:<3} {:>6.0}%", "all", passes, total, 100.0 * passes as f32 / total.max(1) as f32);
+    }
+    println!("{} runs in {:.0} s on {} workers", jobs.len(), started.elapsed().as_secs_f32(), workers);
+    if let Ok(f) = std::env::var("SAVE") { std::fs::write(&f, saved).unwrap_or_else(|e| eprintln!("couldn't save to {f}: {e}")); }
+}
