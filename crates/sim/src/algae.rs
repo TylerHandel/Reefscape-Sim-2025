@@ -347,6 +347,9 @@ struct Touch {
     n: Vector,
     d: f32,
     curve: Curve,
+    /// a part of the gripper that has hold of the ball (`Soft::skip`): it's found, for the dent it
+    /// shows there, but presses nothing
+    held: bool,
 }
 
 /// The ALGAE's soft contacts: each ball's joints (one per thing it's pressed on), its patches and
@@ -360,6 +363,10 @@ pub struct Soft {
     written: BTreeMap<(u64, u64), f32>,
     patches: BTreeMap<u64, Vec<Patch>>,
     pressures: BTreeMap<u64, f32>,
+    /// (ball, other body) pairs that press nothing: a ball a gripper has hold of, and that gripper's
+    /// parts (robot.rs `Hold`: the hold is what they do to it), set each step by the world. Its
+    /// patches on them are still found, as dents to draw
+    pub skip: Vec<(RigidBodyHandle, RigidBodyHandle)>,
 }
 
 fn key_b(h: RigidBodyHandle) -> u64 { let (i, g) = h.into_raw_parts(); ((g as u64) << 32) | i as u64 }
@@ -387,7 +394,7 @@ impl Soft {
             let u = r.dir(col, q);
             if u.length_squared() < 0.5 { return None }
             let v = (ball.velocity_at_point(q) - physics.bodies[rb].velocity_at_point(q)).dot(u);
-            Some(crate::rollers::Grip { collider: roller, cap, v, stiff: STICK })
+            Some(crate::rollers::Grip { collider: roller, cap, v, stiff: STICK, push: 0.0 })
         }).collect()
     }
 
@@ -419,16 +426,21 @@ impl Soft {
                 let col = &physics.colliders[c];
                 if col.user_data == CORE { continue }
                 let Some(ob) = col.parent() else { continue };
+                let held = self.skip.iter().any(|&(ball, other)| ball == b && other == ob);
                 let Ok(Some(k)) = rapier3d::parry::query::contact(&pose, &ball_shape, col.position(), col.shape(), 0.0) else { continue };
                 if k.dist >= 0.0 { continue }
                 let n = k.normal1;
                 let other_ball = if col.user_data == SHELL { index(ob, &live) } else { None };
+                if held {
+                    touches.push(Touch { ball: bi, other: c, other_body: ob, other_ball: None, p: k.point2, n, d: -k.dist, curve: curve(col, k.point2, n), held });
+                    continue;
+                }
                 if col.user_data == SHELL {
                     // (two ALGAE: the pair once, by the first; each flattened half the overlap
                     // against the plane between them)
                     match other_ball { Some(oi) if oi < bi => continue, Some(_) => {}, None => continue }
                     let mid = center + n * (ALGAE_R + k.dist / 2.0);
-                    touches.push(Touch { ball: bi, other: c, other_body: ob, other_ball, p: mid, n, d: -k.dist / 2.0, curve: Curve::flat(n) });
+                    touches.push(Touch { ball: bi, other: c, other_body: ob, other_ball, p: mid, n, d: -k.dist / 2.0, curve: Curve::flat(n), held: false });
                     continue;
                 }
                 // (on a CORAL's end: it's open, the ball sits on its rim, cupped)
@@ -442,15 +454,15 @@ impl Soft {
                         w += wi; nn += ni * wi; q += qi * wi; d += di * wi; share += si; along += li;
                     }
                     let nn = nn.normalize_or(n);
-                    touches.push(Touch { ball: bi, other: c, other_body: ob, other_ball: None, p: q / w, n: nn, d: d / w, curve: Curve { rho: [RIM_ROUND, f32::INFINITY], cap: [RIM_ROUND, along], dir: nn.any_orthonormal_vector(), ring: share, faces: None } });
+                    touches.push(Touch { ball: bi, other: c, other_body: ob, other_ball: None, p: q / w, n: nn, d: d / w, curve: Curve { rho: [RIM_ROUND, f32::INFINITY], cap: [RIM_ROUND, along], dir: nn.any_orthonormal_vector(), ring: share, faces: None }, held: false });
                     continue;
                 }
-                touches.push(Touch { ball: bi, other: c, other_body: ob, other_ball: None, p: k.point2, n, d: -k.dist, curve: curve(col, k.point2, n) });
+                touches.push(Touch { ball: bi, other: c, other_body: ob, other_ball: None, p: k.point2, n, d: -k.dist, curve: curve(col, k.point2, n), held: false });
             }
         }
         // each ball's air: the volume all its patches push in
         let mut lost = vec![0.0f32; live.len()];
-        for t in &touches {
+        for t in touches.iter().filter(|t| !t.held) {
             let (_, a) = t.curve.patch(t.d);
             lost[t.ball] += ETA * a * t.d / 2.0;
             if let Some(o) = t.other_ball { lost[o] += ETA * a * t.d / 2.0; }
@@ -462,6 +474,11 @@ impl Soft {
         let mut grips: Vec<(RigidBodyHandle, ColliderHandle, Vector, f32)> = Vec::new();
         for t in &touches {
             let (b, _) = live[t.ball];
+            if t.held {
+                let (half, _) = t.curve.patch(t.d);
+                patches.entry(key_b(b)).or_default().push(Patch { point: t.p, normal: t.n, depth: t.d, half, along: t.curve.dir, force: 0.0, other: t.other });
+                continue;
+            }
             // the relative motion there
             let bb = &physics.bodies[b];
             let ob = &physics.bodies[t.other_body];

@@ -23,7 +23,8 @@
 //!     `L1 turned`..`L4 turned`: the same starting turned half round, so a robot that scores with
 //!     either end uses its other one, and one that scores with one end turns back round;
 //!   - `algae high`, `algae low`: an ALGAE off the REEF (a face with one at that level), backed
-//!     off with, held 2 s; `algae ground`: one off the carpet;
+//!     off with, held 2 s (`... turned`: starting turned half round, as the CORAL ones);
+//!     `algae ground`: one off the carpet;
 //!   - `net`, `processor`: one off the carpet, into the NET or the PROCESSOR; `net reef`,
 //!     `processor reef`: one off the REEF first (a high one; `... low`: a low one).
 
@@ -68,6 +69,8 @@ fn tasks() -> Vec<Task> {
     let reef = |high: bool| Opts { from_reef: true, face: Some(high), ..Default::default() };
     v.push(Task { opts: Opts { face: Some(true), ..Default::default() }, ..t("algae high", "algaehigh", 12.0, Judge::HoldAlgae) });
     v.push(Task { opts: Opts { face: Some(false), ..Default::default() }, ..t("algae low", "algaelow", 15.0, Judge::HoldAlgae) });
+    v.push(Task { opts: Opts { face: Some(true), flip: true, ..Default::default() }, ..t("algae high turned", "algaehigh", 13.0, Judge::HoldAlgae) });
+    v.push(Task { opts: Opts { face: Some(false), flip: true, ..Default::default() }, ..t("algae low turned", "algaelow", 16.0, Judge::HoldAlgae) });
     v.push(t("algae ground", "groundalgae", 10.0, Judge::HoldAlgae));
     v.push(t("net", "net", 14.0, Judge::Net));
     v.push(t("processor", "processor", 14.0, Judge::Processor));
@@ -137,6 +140,9 @@ fn run(robot: &str, task: &Task, seed: u64, trace: bool) -> Run {
     let mut since: Option<f32> = None;
     let mut held: Option<f32> = None;
     let stay = match task.judge { Judge::Net | Judge::Processor => 0.3, _ => 2.0 };
+    // (TRACE: a line every EVERY steps (60), from FROM s on)
+    let every: usize = std::env::var("EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+    let from: f32 = std::env::var("FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
     for i in 0..n {
         let c = s.command(&w, 0, cam_right);
         w.robots[0].cmd = c;
@@ -156,9 +162,40 @@ fn run(robot: &str, task: &Task, seed: u64, trace: bool) -> Run {
         };
         if held.is_none() && match task.judge { Judge::HoldCoral | Judge::Coral(_) => coral, _ => algae } { held = Some(w.time); }
         since = if done { since.or(Some(w.time)) } else { None };
-        if trace && i % 60 == 0 {
+        if trace && i % every == 0 && w.time >= from {
             let js: Vec<String> = r.joints.iter().map(|j| format!("{}={:.2}", j.name, j.q)).collect();
-            println!("  t {:.1} at ({:.2},{:.2}) {} holding {:?} score {} done {}", w.time, p.x, p.z, js.join(" "), (coral, algae), w.score.blue, done);
+            // (each piece a gripper has hold of: where along its hold, and how far off its line)
+            let held: Vec<String> = r.gripped.iter().map(|g| {
+                let h = &r.holds[g.hold];
+                let lb = match h.on { sim::robot::Parent::Chassis => r.body, sim::robot::Parent::Link(k) => r.links[k].body };
+                let l = w.physics.bodies[lb].position().inverse() * w.physics.bodies[g.piece].translation() - h.seat;
+                let s = l.dot(h.out);
+                let lbb = &w.physics.bodies[lb];
+                let pbb = &w.physics.bodies[g.piece];
+                let rel = lbb.rotation().inverse() * (pbb.linvel() - lbb.velocity_at_point(pbb.translation()));
+                let ax = lbb.rotation().inverse() * (*pbb.rotation() * Vector::X);
+                format!("hold {} at {:.3} ({:.3} off: y {:.4} z {:.4}) relvel ({:.2},{:.2},{:.2}) link w {:.1} axis ({:.3},{:.3},{:.3}) rollers {}", g.hold, s, (l - h.out * s).length(), l.y, l.z, rel.x, rel.y, rel.z, lbb.angvel().z, ax.x, ax.y, ax.z, h.drive.iter().map(|d| format!("{} {:.2}", d.group, r.speeds.iter().find(|x| x.0 == d.group).map(|x| x.1).unwrap_or(f32::NAN))).collect::<Vec<_>>().join(" "))
+            }).collect();
+            // (the piece the scene put down, or the last there is: where it is in the robot's frame,
+            // and how fast it's going)
+            let lp = w.pieces.last().map(|q| { let b = &w.physics.bodies[q.body]; let l = r.pose(&w.physics).inverse() * b.translation(); format!("piece ({:.2},{:.2},{:.2}) {:.1} m/s", l.x, l.y, l.z, b.linvel().length()) }).unwrap_or_default();
+            println!("  t {:.2} at ({:.2},{:.2}) {} holding {:?} score {} done {} {} {}", w.time, p.x, p.z, js.join(" "), (coral, algae), w.score.blue, done, lp, held.join(" "));
+            // (TRACE=2: what each held piece touches, and how deep)
+            if std::env::var("TRACE").is_ok_and(|v| v == "2") {
+                for g in &r.gripped {
+                    for &c in w.physics.bodies[g.piece].colliders() {
+                        for pair in w.physics.narrow_phase.contact_pairs_with(c) {
+                            if !pair.has_any_active_contact() { continue }
+                            let o = if pair.collider1 == c { pair.collider2 } else { pair.collider1 };
+                            let Some(ob) = w.physics.colliders.get(o).and_then(|x| x.parent()) else { continue };
+                            let what = if ob == r.body { "chassis".to_string() } else if let Some(k) = r.links.iter().position(|l| l.body == ob) { format!("link {k}") } else if r.wheel_bodies.contains(&ob) { "a sprung roller".to_string() } else if w.physics.bodies[ob].is_fixed() { "the field".to_string() } else { "another body".to_string() };
+                            let depth = pair.manifolds().iter().flat_map(|m| m.points.iter().map(|q| q.dist)).fold(0.0f32, f32::min);
+                            let imp: f32 = pair.manifolds().iter().flat_map(|m| m.points.iter().map(|q| q.data.impulse)).sum();
+                            println!("      touches {what} (collider {}), depth {:.4}, pressed {:.0} N", o.into_raw_parts().0, depth, imp * 120.0);
+                        }
+                    }
+                }
+            }
         }
         if since.is_some_and(|t0| w.time - t0 >= stay) { return Run { pass: true, at: since, held, note }; }
     }

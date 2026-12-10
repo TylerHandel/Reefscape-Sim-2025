@@ -574,6 +574,7 @@ pub fn build() -> Build {
         joints,
         parts,
         zones,
+        holds: Vec::new(),
         brain: Box::new(Orbit { pose: Pose1690::Stow, level: 4, coral: false, indexed: false, deb: [0.0; 3], vacuum: false, grab: 0.0, settle: 0.0, clear: 0.0, tries: 0, floor: false, scoop: 0.0, gone: 0.0, release: 0.0, lower: 0.0, algae: false, throw: 0.0, seal: false, side: None, side_at: At::Reef, facing: Facing::default(), switched: false }),
     }
 }

@@ -148,7 +148,13 @@ pub struct Branch { pub face: usize, pub side: usize, pub level: u8, pub base: V
 
 /// A REEF face: where its middle is on the carpet and which way it faces (outward), world frame
 #[derive(Debug, Clone, Copy)]
-pub struct Face { pub mid: Vector, pub out: Vector }
+pub struct Face {
+    pub mid: Vector, pub out: Vector,
+    /// whether the ALGAE it starts with is the upper one (between its L3 and L4 BRANCHES) or the
+    /// lower (on its L2 ones): every other face, as the game sets them, and as a team's code knows
+    /// from the face's tag
+    pub high: bool,
+}
 
 /// What the field is, beyond its colliders: where everything is (for the robots, the human players
 /// and the scoring)
@@ -357,7 +363,7 @@ pub fn reef_parts(c: Vector, alliance: Alliance) -> (Vec<Face>, Vec<Branch>) {
         let out = Rotation::from_rotation_y(f as f32 * std::f32::consts::FRAC_PI_3) * toward_wall;
         // (left and right as a robot facing the face sees them: facing -out, its left is up x -out)
         let left = Vector::new(-out.z, 0.0, out.x);
-        faces.push(Face { mid: c + out * reef::APOTHEM, out });
+        faces.push(Face { mid: c + out * reef::APOTHEM, out, high: f % 2 == 1 });
         for (side, sgn) in [(0usize, 1.0f32), (1, -1.0)] {
             let lat = left * (sgn * reef::SIDE);
             for level in 2u8..=4 {

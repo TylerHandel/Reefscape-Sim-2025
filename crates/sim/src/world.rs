@@ -128,11 +128,11 @@ impl World {
         }
         for k in 0..2 {
             let (_, c, faces, _) = self.field.reefs[k].clone();
-            for (f, face) in faces.iter().enumerate() {
+            for face in faces.iter() {
                 // (resting on a face's two BRANCHES, against the pipes they come off: high on every
                 // other face. Where a whole, soft ALGAE settles there, barely squashed: out where it
                 // touches those pipes, on the L2 BRANCHES or between the L3 and L4 ones)
-                let high = f % 2 == 1;
+                let high = face.high;
                 let r = 27.05 * IN;
                 let h = if high { 51.9 * IN } else { 36.65 * IN };
                 let at = c + face.out * r + Vector::Y * h;
@@ -186,6 +186,7 @@ impl World {
             let f = *self.physics.bodies[r.body].rotation() * Vector::X;
             let f = Vector::new(f.x, 0.0, f.z).normalize_or_zero();
             r.facing.reef = nearest_face(faces, p).map(|face| -face.out.dot(f)).unwrap_or(0.0);
+            r.reef_algae_high = nearest_face(faces, p).is_some_and(|face| face.high);
             r.facing.net = self.field.nets.iter().find(|n| n.0 == r.alliance).map(|n| f.x * (n.1.x - p.x).signum()).unwrap_or(0.0);
             r.facing.processor = self.field.processors.iter().find(|n| n.0 == r.alliance).map(|n| f.dot(n.2)).unwrap_or(0.0);
         }
@@ -193,11 +194,18 @@ impl World {
         for r in &mut self.robots { r.pre_step(&mut self.physics, &self.rollers, &self.pieces, &self.soft, dt); }
         self.human_players(dt);
         let balls: Vec<RigidBodyHandle> = self.pieces.iter().filter(|p| p.kind == Kind::Algae).map(|p| p.body).collect();
+        // (an ALGAE a gripper has hold of doesn't press on that gripper: the hold is its wheels' sum)
+        self.soft.skip = self.robots.iter().flat_map(|r| r.soft_skips()).collect();
         self.soft.pre_step(&mut self.physics, &self.rollers, &balls);
         self.physics.step_with_events(&Hooks(&self.rollers), &());
         for r in &mut self.robots { r.stall(&self.physics, &self.pieces, &self.soft); }
         for r in &mut self.robots { r.grips(&self.physics, &self.rollers, &self.soft); }
         for r in &mut self.robots { r.suction(&mut self.physics, &self.rollers, &self.pieces); }
+        for ri in 0..self.robots.len() {
+            // (a piece is in one gripper at a time: not one another robot, or a cup, has)
+            let taken: Vec<RigidBodyHandle> = self.robots.iter().enumerate().flat_map(|(k, r)| r.held.iter().map(|h| h.1).chain(r.gripped.iter().filter(move |_| k != ri).map(|g| g.piece))).collect();
+            self.robots[ri].holds(&mut self.physics, &self.pieces, &self.soft, &taken);
+        }
         self.time += dt;
         self.judge();
     }

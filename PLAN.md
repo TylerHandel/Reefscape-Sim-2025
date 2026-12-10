@@ -29,6 +29,44 @@ simulated. Videos weren't watched; where a fact comes from a forum post it says 
    thousands of them across solver settings, six jobs at once. One built-in test run with fixed
    settings and seeded starting positions replaces that (section 5).
 
+## Progress
+
+**Step 1, the test run: done** (10 December). `cargo run --release -p sim --example bench`; the
+README says how to use it. `crates/sim/bench/baseline.tsv` is the last saved table.
+
+**Step 2, grips: 2910 done** (11 December). 5940, 1678 and 1690 are next.
+
+| 2910 | before | after |
+| --- | --- | --- |
+| the 20 tasks measured before | 257 of 400 (64%) | 376 of 400 (94%) |
+| CORAL off the carpet, driven at fast | 10 of 20 | 14 |
+| L1 / L2 / L3 / L4 | 16 / 17 / 15 / 13 | 18 / 17 / 18 / 17 |
+| the same, turned round | 7 / 12 / 11 / 16 | 16 / 18 / 18 / 20 |
+| low REEF ALGAE | 0 | 20 |
+| REEF ALGAE into the PROCESSOR | 1 | 20 |
+| low REEF ALGAE into the NET, the PROCESSOR | 0, 0 | 20, 20 |
+
+What was built, where it differs from section 2:
+
+- **The grip is one push each step, not an engine joint.** A joint from a piece to a moving
+  mechanism lags in this engine (it solves in sub-steps with the mechanism frozen), and the piece
+  crept and jumped. The push is worked out from where the gripper will be at the end of the step,
+  so the piece stays exactly with it. Everything else in section 2 is as planned: it engages by
+  touch, starts where the piece is, rolls with the wheels, slips past their grip, and breaks free
+  sideways past their squeeze.
+- **A held ball springs back out of the rollers** that squeeze it. That, with the motor now turning
+  against the ball's real mass, gives 2910's NET throw 3.5 m/s where contact gave 3.6.
+- **2910's arm moves at its real speeds with a piece.** The carry caps are gone.
+- **L4 over the front and REEF ALGAE over the back are on**, at their code's poses.
+- **The level of a face's ALGAE comes from the face**, as their code takes it from the tag. Before,
+  2910 guessed it from what its sensing zones swept past and went to the wrong level every time
+  for a low one.
+- Two test rows were added (REEF ALGAE taken turned round), so each robot now has 22 tasks.
+
+What's left on 2910 is all at the ground pickup: a CORAL lying across the mouth when it's driven at
+fast, and one knocked aside by the mouth's edge. The real wheels of two durometers turn the first
+in (step 3).
+
 ## 1. Where it stands
 
 Last measured on 30 November, over 20 solver settings for ALGAE and 5 for CORAL (the later merges

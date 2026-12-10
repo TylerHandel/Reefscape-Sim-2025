@@ -667,6 +667,7 @@ pub fn build() -> Build {
         joints,
         parts,
         zones,
+        holds: Vec::new(),
         brain: Box::new(Taiyaki { pose: Pose5940::Stow, level: 4, eject: 0.0, coral: false, indexed: false, gone: 0.0, deb: [0.0; 2], jam: 0.0, clear: 0.0, unseated: 0.0, algae: false, adeb: 0.0, ascore: 0.0, stall: 0.0, switched: false }),
     }
 }

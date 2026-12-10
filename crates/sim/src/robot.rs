@@ -9,6 +9,17 @@
 //! piece is pressed by a spring, not shoved out), and what the robot's code knows of the pieces is
 //! what its sensors see: zones on its links that report which pieces are in them.
 //!
+//! A piece a gripper has hold of isn't kept there by those contacts. Real compliant wheels squeeze a
+//! piece hard enough that it doesn't move in them as the arm swings; a few rigid contact points,
+//! solved a handful of times a step against a link that goes where it's put, don't hold it at an
+//! arm's real speeds. So once a piece is in among a gripper's wheels (it has to be driven there, by
+//! the contacts, as ever) the wheels' hold on it is their sum (`Hold`): each step it's pushed toward
+//! where the wheels would have it at the step's end, sideways no harder than their squeeze, and
+//! along the way they roll it, at their surface speed, no harder than their grip. The piece is let
+//! go where the wheels' reach ends, or when it's pulled out of them. (Not a joint of the physics
+//! engine's: its solver holds a kinematic link still while it works a step out, so a piece jointed
+//! to a fast arm trails it by most of a step's travel, and a motor along the joint lets it creep.)
+//!
 //! A kinematic link goes where it's put whatever's in the way, and a light piece between a heavy
 //! chassis and a wall is more than the solver can hold out in a step: a piece pinned against the
 //! field (or, by a mechanism, against its own chassis, or between two robots) would be driven
@@ -147,6 +158,99 @@ pub struct Zone {
     pub ends: bool,
 }
 
+/// What a gripper's wheels do to a piece they have hold of, as one push on it each step
+/// (Robot::hold_step, Robot::holds). The piece is taken hold of only where the wheels would have
+/// it: touching them, in line with them, and not while they're putting one out. From then the
+/// gripper's own parts don't collide with it (the hold is their sum); everything else still does.
+#[derive(Debug, Clone)]
+pub struct Hold {
+    pub kind: Kind,
+    /// the link the gripper's on
+    pub on: Parent,
+    /// where a held piece's middle is, seated (its link's frame), and the way the wheels roll it
+    /// out of the gripper's mouth (unit; a CORAL lies along it)
+    pub seat: Vector,
+    pub out: Vector,
+    /// a stop it can't be driven in past (m in from the seat), if the gripper has one
+    pub stop: Option<f32>,
+    /// how far the wheels squeeze it in at its seat (m; 0: not at all): a ball's skin pushes it back
+    /// out with nearly all their grip there (HOLD_SPRING of it: they stall pulling it in onto
+    /// the stop), and less as it comes out, none once it's this far out; so let go of, or thrown,
+    /// it springs out
+    pub squeeze: f32,
+    /// the wheels that have it, each while the piece's middle is where they reach it. Its speed
+    /// out is the mean, by their shares, of the surface speeds of those on it now, times `gain` (a
+    /// piece rolling on something that doesn't turn goes at half its wheel's speed). With none on
+    /// it, it's let go
+    pub drive: Vec<Driver>,
+    pub gain: f32,
+    /// taken hold of when it touches a roller of each of these groups...
+    pub touch: Vec<&'static str>,
+    /// ...with its middle within this of the seat's line (m), and (a CORAL) lying within this of
+    /// along it (rad): what's between the wheels far enough for them to draw it in...
+    pub accept: [f32; 2],
+    /// ...and held until it's pulled this far off the line (m): out of them
+    pub lose: f32,
+    /// sideways: the most the wheels hold before it's pulled out of them (N)
+    pub hold: f32,
+    /// along: what the wheels can drive it with, their friction on it times their squeeze (N on the
+    /// piece; at the wheels' surface, `gain` times it)
+    pub grip: f32,
+}
+
+/// A roller group that has hold of a piece (`Hold::drive`): the way its forward turning moves the
+/// piece (+1 out of the mouth, -1 in), its share of the grip, and how far along the hold, from the
+/// seat (m, + out), the piece's middle can be with these wheels still on it
+#[derive(Debug, Clone, Copy)]
+pub struct Driver { pub group: &'static str, pub way: f32, pub share: f32, pub from: f32, pub to: f32 }
+
+impl Driver {
+    pub fn new(group: &'static str, way: f32, from: f32, to: f32) -> Self { Driver { group, way, share: 1.0, from, to } }
+    pub fn share(mut self, share: f32) -> Self { self.share = share; self }
+}
+
+impl Hold {
+    /// a CORAL between wheels on `on`, seated at `seat`, rolled out along `out`
+    pub fn coral(on: Parent, seat: Vector, out: Vector, drive: Vec<Driver>) -> Self {
+        Hold { kind: Kind::Coral, on, seat, out: out.normalize(), stop: None, squeeze: 0.0, drive, gain: 1.0, touch: Vec::new(), accept: [0.08, 0.6], lose: 0.12, hold: 300.0, grip: 150.0 }
+    }
+    /// an ALGAE against rollers on `on`, seated at `seat` (where they stop it), rolled out along `out`
+    pub fn algae(on: Parent, seat: Vector, out: Vector, drive: Vec<Driver>) -> Self {
+        Hold { kind: Kind::Algae, on, seat, out: out.normalize(), stop: Some(0.0), squeeze: 0.0, drive, gain: 1.0, touch: Vec::new(), accept: [0.07, 0.0], lose: 0.15, hold: 250.0, grip: 450.0 }
+    }
+    /// the wheels on a piece whose middle is `s` along the hold from its seat
+    fn on(&self, s: f32) -> impl Iterator<Item = &Driver> { self.drive.iter().filter(move |d| s >= d.from && s <= d.to) }
+    /// what a piece `s` along it is pushed out with by its own squeeze (N)
+    fn spring(&self, s: f32) -> f32 { if self.squeeze > 0.0 { HOLD_SPRING * self.grip * (1.0 - s / self.squeeze).clamp(0.0, 1.0) } else { 0.0 } }
+}
+
+/// A piece a gripper has hold of: which `Hold`, the piece, and the joints that do nothing but keep
+/// the gripper's link and its sprung rollers from colliding with it
+#[derive(Debug, Clone)]
+pub struct Gripped {
+    pub hold: usize, pub piece: RigidBodyHandle, filters: Vec<ImpulseJointHandle>, ccd: bool,
+    /// whether the wheels slipped on it last step: it was on its stop, or wanted more than their grip
+    slip: bool,
+    dbg: (Vector, Vector, Pose),
+}
+
+/// how quickly a hold brings a piece into line (s: what's left of its being off it falls to a third
+/// in this long): the wheels drawing it in, not a jump
+const HOLD_TAU: f32 = 0.04;
+/// HOLDDBG=<n>, read once: what the holds print as they go (1: each piece taken and let go; 2: each
+/// step's push too; 3: how far each missed where it was sent; 4: what each hold sees near it)
+fn hold_dbg() -> u8 {
+    static LEVEL: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *LEVEL.get_or_init(|| std::env::var("HOLDDBG").ok().map(|v| v.parse().unwrap_or(1)).unwrap_or(0))
+}
+
+/// how hard a gripper's stop pushes back on a piece pressed in past it (N), and how fast one taken
+/// hold of in past it comes out to it (m/s)
+const HOLD_STOP: f32 = 3000.0;
+const HOLD_OUT: f32 = 0.5;
+/// how much of the wheels' grip a squeezed piece pushes back out with at its seat
+const HOLD_SPRING: f32 = 0.9;
+
 /// Where a piece is taken or put, as `Brain::sides` is asked about: the REEF (a CORAL scored on it,
 /// or its ALGAE taken), an ALGAE off the carpet, the NET, the PROCESSOR
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,6 +318,9 @@ pub struct Io<'a> {
     pub reef_gap: f32,
     /// how much its front faces each place it scores at
     pub facing: Facing,
+    /// whether the nearest face of its REEF starts with its ALGAE high (`field::Face::high`: what
+    /// a team's code reads off the face's tag)
+    pub reef_algae_high: bool,
     /// the volts each motor-driven roller group is set to, by the code
     pub volts: &'a mut Vec<(&'static str, f32)>,
     /// its roller groups' motors, as of the last step (`Roller::motor`)
@@ -290,6 +397,8 @@ pub struct Build {
     /// each link's colliders (in its frame): a roller (its group and what it is), or a plain part
     pub parts: Vec<(Parent, ColliderBuilder, Option<(&'static str, Roller)>)>,
     pub zones: Vec<Zone>,
+    /// its grippers' holds on the pieces they take
+    pub holds: Vec<Hold>,
     pub brain: Box<dyn Brain>,
 }
 
@@ -318,17 +427,22 @@ pub struct Robot {
     pub near_station: bool,
     pub reef_gap: f32,
     pub facing: Facing,
+    pub reef_algae_high: bool,
     /// how deep a pinned piece was pressed into one of its links last step (m, negative), and how
     /// hard its links pressed a pinned ALGAE (N)
     pub crush: f32,
     pub squeeze: f32,
     /// pieces held to suction cups: the cup, the piece's body, the joint holding it
     pub held: Vec<(ColliderHandle, RigidBodyHandle, ImpulseJointHandle)>,
+    /// its grippers' holds, and the pieces they have hold of
+    pub holds: Vec<Hold>,
+    pub gripped: Vec<Gripped>,
     /// the colliders of each link (for drawing)
     pub link_colliders: Vec<Vec<ColliderHandle>>,
     pub chassis_colliders: Vec<ColliderHandle>,
-    /// the compliant rollers' own bodies
+    /// the compliant rollers' own bodies, and what each is on
     pub wheel_bodies: Vec<RigidBodyHandle>,
+    pub wheel_on: Vec<Parent>,
     /// the wheels' contact points (robot frame)
     pub wheels: Vec<[f64; 2]>,
 }
@@ -382,6 +496,7 @@ impl Robot {
         let mut motors: Vec<Motor> = Vec::new();
         let mut link_colliders = vec![Vec::new(); links.len()];
         let mut wheel_bodies = Vec::new();
+        let mut wheel_on = Vec::new();
         for (on, cb, roller) in b.parts {
             let mut cb = cb.collision_groups(mech_g);
             // (rollers: grippy treads, their grip what counts against whatever they touch)
@@ -426,6 +541,7 @@ impl Robot {
                 }
                 physics.impulse_joints.insert(target, wb, j, true);
                 wheel_bodies.push(wb);
+                wheel_on.push(on);
                 physics.insert_collider(cb.position(Pose::IDENTITY).mass(m), Some(wb))
             } else {
                 physics.insert_collider(cb.density(if on == Parent::Chassis { 0.0 } else { 1.0 }), Some(target))
@@ -447,7 +563,7 @@ impl Robot {
         Robot {
             team: b.team, name: b.name, alliance, body, half_l: hl, half_w: hw, swerve, max_speed: b.max_speed, max_omega: b.max_omega,
             joints, links, rollers: rollers_v, zones: b.zones, seen: vec![Vec::new(); n], speeds: Vec::new(), volts: Vec::new(), motors, brain: b.brain,
-            cmd: Command::default(), enabled: false, near_station: false, reef_gap: 9.0, facing: Facing::default(), crush: 0.0, squeeze: 0.0, held: Vec::new(), link_colliders, chassis_colliders, wheel_bodies, wheels,
+            cmd: Command::default(), enabled: false, near_station: false, reef_gap: 9.0, facing: Facing::default(), reef_algae_high: false, crush: 0.0, squeeze: 0.0, held: Vec::new(), holds: b.holds, gripped: Vec::new(), link_colliders, chassis_colliders, wheel_bodies, wheel_on, wheels,
         }
     }
 
@@ -484,6 +600,213 @@ impl Robot {
                     }
                 }
                 _ => {}
+            }
+        }
+    }
+
+    /// A roller group's surface speed now (m/s): its motor's, through its first roller's gearing, or
+    /// what its code set
+    fn surface(&self, group: &str) -> f32 {
+        if let Some(m) = self.motors.iter().find(|m| m.group == group) { let (_, ratio, r) = m.members[0]; return m.w / ratio * r; }
+        self.speeds.iter().find(|(g, _)| *g == group).map(|(_, s)| *s).unwrap_or(0.0)
+    }
+
+    /// How fast a hold's wheels are rolling a piece `s` along it out of the gripper now (m/s;
+    /// negative: in): those on it there, by their shares
+    fn hold_out(&self, h: &Hold, s: f32) -> f32 {
+        let (mut v, mut n) = (0.0f32, 0.0f32);
+        for d in h.on(s) { v += d.share * d.way * self.surface(d.group); n += d.share; }
+        if n > 0.0 { h.gain * v / n } else { 0.0 }
+    }
+
+    /// The bodies a held ALGAE's soft contacts leave out (algae.rs finds what it overlaps by itself):
+    /// the gripper's link and its sprung rollers, for each ALGAE held
+    pub fn soft_skips(&self) -> Vec<(RigidBodyHandle, RigidBodyHandle)> {
+        let mut out = Vec::new();
+        for g in &self.gripped {
+            let h = &self.holds[g.hold];
+            if h.kind != Kind::Algae { continue }
+            out.push((g.piece, match h.on { Parent::Chassis => self.body, Parent::Link(k) => self.links[k].body }));
+            for (wb, on) in self.wheel_bodies.iter().zip(&self.wheel_on) { if *on == h.on { out.push((g.piece, *wb)); } }
+        }
+        out
+    }
+
+    /// Before the step: each hold pushes its piece toward where the wheels would have it at the
+    /// step's end (`next`, `poses`: where the chassis and the links will be then): carried with the
+    /// gripper, rolled along the wheels at their surface speed now, and drawn in toward their line.
+    /// Along the wheels it's pushed no harder than their grip (they slip); across them no harder
+    /// than their squeeze holds. What else it touches then has its say in the step.
+    fn hold_step(&mut self, physics: &mut PhysicsWorld, next: Pose, poses: &[Pose], dt: f32) {
+        // (gravity's pull over the step, as the solver takes it: in its sub-steps, each falling a
+        // little further than the last, (n + 1) / 2n of a whole step's fall at the end's speed)
+        let n = physics.integration_parameters.num_solver_iterations as f32;
+        let gravity = physics.gravity * (n + 1.0) / (2.0 * n);
+        for gi in 0..self.gripped.len() {
+            let g = &self.gripped[gi];
+            let h = &self.holds[g.hold];
+            let (lb, x1) = match h.on { Parent::Chassis => (self.body, next), Parent::Link(k) => (self.links[k].body, poses[k]) };
+            let x0 = *physics.bodies[lb].position();
+            let Some(p) = physics.bodies.get(g.piece).map(|b| b.translation()) else { continue };
+            let l = x0.inverse() * p - h.seat;
+            let s = l.dot(h.out);
+            let v_out = self.hold_out(h, s);
+            let b = &mut physics.bodies[g.piece];
+            b.wake_up(true);
+            let across = l - h.out * s;
+            let keep = 1.0 - (dt / HOLD_TAU).min(1.0);
+            // (rolled along)
+            let s1 = s + v_out * dt;
+            let target = x1 * (h.seat + h.out * s1 + across * keep);
+            let m = b.mass();
+            // (the change of velocity that puts it there by the step's end, gravity's pull over the
+            // step allowed for)
+            let dv = (target - p) / dt - b.linvel() - gravity * dt;
+            let out = x1.rotation * h.out;
+            let along = dv.dot(out);
+            let side = dv - out * along;
+            // (what the wheels must give it for that, its own squeeze pushing it out too: no more
+            // than their grip, past which they slip on it)
+            let spring = h.spring(s) * dt;
+            let want = m * along - spring;
+            let cap = h.grip * dt;
+            let slip = want.abs() > cap;
+            let mut ja = want.clamp(-cap, cap) + spring;
+            // (a stop holds it from being driven, or pressed, in past it, with what that takes; one
+            // found in past it is put out to it at no more than HOLD_OUT)
+            if let Some(stop) = h.stop {
+                let floor = (-stop).min(s + HOLD_OUT * dt);
+                let end = s1 + (ja / m - along) * dt;
+                if end < floor { ja += (m * (floor - end) / dt).min(HOLD_STOP * dt); }
+            }
+            let js = (side * m).clamp_length_max(h.hold * dt);
+            if hold_dbg() == 2 { eprintln!("  hold {}: s {:.4} v_out {:.2} across {:.4} | dv along {:.3} side {:.3} (caps {:.2} {:.2}) given {:.3} slip {} vel {:.2}", g.hold, s, v_out, across.length(), along, side.length(), cap / m, h.hold * dt / m, ja / m, slip, b.linvel().length()); }
+            b.apply_impulse(out * ja + js, true);
+            let dbg = (target, b.linvel(), x1);
+            if h.kind == Kind::Coral {
+                // (a CORAL brought to lie along the wheels' line, free to turn about its own axis:
+                // turned by what takes its axis there by the step's end)
+                let q = *b.rotation();
+                let a = q * Vector::X;
+                let a = if (x0.rotation.inverse() * a).dot(h.out) < 0.0 { -a } else { a };
+                let al = x0.rotation.inverse() * a;
+                let want = x1.rotation * (h.out + (al - h.out) * keep).normalize_or_zero();
+                let turn = a.cross(want);
+                let (sin, cos) = (turn.length(), a.dot(want));
+                let w_want = if sin > 1e-6 { turn / sin * sin.atan2(cos) / dt } else { Vector::ZERO };
+                let w = b.angvel();
+                let w_perp = w - a * w.dot(a);
+                // (its inertia about an axis across it)
+                let i = b.mass_properties().local_mprops.principal_inertia().y.max(1e-5);
+                let jt = ((w_want - w_perp) * i).clamp_length_max(h.hold * 0.1 * dt);
+                b.apply_torque_impulse(jt, true);
+            }
+            self.gripped[gi].dbg = dbg;
+            self.gripped[gi].slip = slip;
+        }
+    }
+
+    /// Its grippers' holds, after the step. A piece a hold has is let go once it's past the wheels'
+    /// reach (driven out, either end) or pulled out of them sideways. A piece is taken hold of when
+    /// it's among a gripper's wheels: touching a roller of each of the hold's groups, its middle
+    /// near the seat's line, a CORAL lying along it, and the wheels not putting one out. It's taken
+    /// where it is (nothing jumps): from there it's drawn into line and the wheels roll it to its
+    /// seat (hold_step). What a held piece takes from the wheels' motors goes to them as a touch
+    /// (`taken`: the pieces other robots, or this one's cups, have)
+    pub fn holds(&mut self, physics: &mut PhysicsWorld, pieces: &[crate::pieces::Piece], soft: &crate::algae::Soft, taken: &[RigidBodyHandle]) {
+        if self.holds.is_empty() { return }
+        let frame = |physics: &PhysicsWorld, on: Parent| *physics.bodies[match on { Parent::Chassis => self.body, Parent::Link(k) => self.links[k].body }].position();
+        if hold_dbg() == 3 {
+            for g in &self.gripped {
+                let h = &self.holds[g.hold];
+                let lb = match h.on { Parent::Chassis => self.body, Parent::Link(k) => self.links[k].body };
+                let (Some(b), Some(l)) = (physics.bodies.get(g.piece), physics.bodies.get(lb)) else { continue };
+                let miss = b.translation() - g.dbg.0;
+                let lm = l.translation() - g.dbg.2.translation;
+                eprintln!("  after: piece missed its target by ({:.4},{:.4},{:.4}); velocity set {:?} now {:?}; link missed by ({:.4},{:.4},{:.4}) turn {:.4}", miss.x, miss.y, miss.z, g.dbg.1, b.linvel(), lm.x, lm.y, lm.z, l.rotation().angle_between(g.dbg.2.rotation));
+            }
+        }
+        // let go
+        let mut k = 0;
+        while k < self.gripped.len() {
+            let g = &self.gripped[k];
+            let h = &self.holds[g.hold];
+            let keep = physics.bodies.get(g.piece).is_some_and(|b| {
+                let l = frame(physics, h.on).inverse() * b.translation() - h.seat;
+                let s = l.dot(h.out);
+                h.on(s).next().is_some() && (l - h.out * s).length() <= h.lose
+            });
+            if keep { k += 1; continue }
+            if hold_dbg() > 0 {
+                if let Some(b) = physics.bodies.get(g.piece) { let l = frame(physics, h.on).inverse() * b.translation() - h.seat; let s = l.dot(h.out); eprintln!("hold {}: let go at {:.3} along, {:.3} off its line", g.hold, s, (l - h.out * s).length()); }
+            }
+            let g = self.gripped.remove(k);
+            for f in g.filters { physics.impulse_joints.remove(f, true); }
+            if let Some(b) = physics.bodies.get_mut(g.piece) { b.enable_ccd(g.ccd); }
+        }
+        // take hold
+        for hi in 0..self.holds.len() {
+            if self.gripped.iter().any(|g| g.hold == hi) { continue }
+            let h = &self.holds[hi];
+            let lb = match h.on { Parent::Chassis => self.body, Parent::Link(k) => self.links[k].body };
+            let lf = *physics.bodies[lb].position();
+            let touching = |piece: RigidBodyHandle, c: ColliderHandle| {
+                soft.patches(piece).iter().any(|q| q.other == c && q.depth > 0.0) || physics.narrow_phase.contact_pairs_with(c).any(|pair| {
+                    let o = if pair.collider1 == c { pair.collider2 } else { pair.collider1 };
+                    pair.has_any_active_contact() && physics.colliders.get(o).and_then(|x| x.parent()) == Some(piece)
+                })
+            };
+            let found = pieces.iter().filter(|p| p.kind == h.kind && !taken.contains(&p.body) && !self.gripped.iter().any(|g| g.piece == p.body)).find(|p| {
+                let b = &physics.bodies[p.body];
+                let l = lf.inverse() * b.translation() - h.seat;
+                let s = l.dot(h.out);
+                if hold_dbg() == 4 && l.length() < 0.4 {
+                    eprintln!("  hold {hi} sees one: s {:.3} off {:.3} ({:.3},{:.3},{:.3}) lying {:.2} out {:.2} touching {:?}", s, (l - h.out * s).length(), l.x, l.y, l.z, (lf.rotation.inverse() * (*b.rotation() * Vector::X)).dot(h.out), self.hold_out(h, s), h.touch.iter().map(|grp| self.rollers.iter().filter(|r| r.group == *grp).any(|r| touching(p.body, r.collider))).collect::<Vec<_>>());
+                }
+                // (where some of its wheels reach it, and those not putting one out)
+                if h.on(s).next().is_none() || self.hold_out(h, s) > 0.05 || (l - h.out * s).length() > h.accept[0] { return false }
+                if h.kind == Kind::Coral && (lf.rotation.inverse() * (*b.rotation() * Vector::X)).dot(h.out).abs() < h.accept[1].cos() { return false }
+                h.touch.iter().all(|grp| self.rollers.iter().filter(|r| r.group == *grp).any(|r| touching(p.body, r.collider)))
+            }).map(|p| p.body);
+            let Some(piece) = found else { continue };
+            // (the gripper's link, and its sprung rollers, which ride on bodies of their own: a joint
+            // to each that does nothing but keep it from colliding with the piece)
+            let along = (lf.rotation.inverse() * (*physics.bodies[piece].rotation() * Vector::X)).dot(h.out);
+            let mut filters = vec![physics.impulse_joints.insert(lb, piece, GenericJointBuilder::new(JointAxesMask::empty()).contacts_enabled(false), true)];
+            for (wb, on) in self.wheel_bodies.iter().zip(&self.wheel_on) {
+                if *on == h.on { filters.push(physics.impulse_joints.insert(*wb, piece, GenericJointBuilder::new(JointAxesMask::empty()).contacts_enabled(false), true)); }
+            }
+            if hold_dbg() > 0 { let l = lf.inverse() * physics.bodies[piece].translation() - h.seat; let s = l.dot(h.out); eprintln!("hold {hi}: taken at {:.3} along, {:.3} off its line, lying {:.2} along it", s, (l - h.out * s).length(), along); }
+            // (held, it isn't swept for what it might hit at speed: that sweep doesn't know the gripper's
+            // parts round it are let through, and stops it short of them a step at a time; let go, it
+            // is again)
+            let ccd = physics.bodies[piece].is_ccd_enabled();
+            physics.bodies[piece].enable_ccd(false);
+            self.gripped.push(Gripped { hold: hi, piece, filters, ccd, slip: false, dbg: (Vector::ZERO, Vector::ZERO, Pose::IDENTITY) });
+        }
+        // what each held piece takes from the motors of the wheels that drive it: a touch that grips
+        // as the hold does and moves as the piece does along the wheels. Rolling it, the motor turns
+        // the piece's own mass with its rotor (what changing its speed over a step takes, through
+        // the hold's gain twice: its speed, and the force back), and a squeezed one pushes it round
+        // as it comes out; slipping on it (the piece on its stop, or held back by more than their
+        // grip), it's their grip the motor turns against
+        let dt = physics.integration_parameters.dt;
+        for g in &self.gripped {
+            let h = &self.holds[g.hold];
+            let lb = match h.on { Parent::Chassis => self.body, Parent::Link(k) => self.links[k].body };
+            let (Some(pb), Some(link)) = (physics.bodies.get(g.piece), physics.bodies.get(lb)) else { continue };
+            let p = pb.translation();
+            let out = link.rotation() * h.out;
+            let v = (pb.velocity_at_point(p) - link.velocity_at_point(p)).dot(out);
+            let s = (link.position().inverse() * p - h.seat).dot(h.out);
+            let n: f32 = h.on(s).map(|d| d.share).sum::<f32>().max(1e-3);
+            for d in h.on(s) {
+                let Some(m) = self.motors.iter_mut().find(|m| m.group == d.group) else { continue };
+                let gain = h.gain.max(0.05);
+                let cap = h.grip * gain * d.share / n;
+                let collider = m.members[0].0;
+                let (stiff, push) = if g.slip { (cap / 0.005, 0.0) } else { (pb.mass() * gain * gain / dt * d.share / n, h.spring(s) * gain * d.way * d.share / n) };
+                m.grips.push(Grip { collider, cap, v: d.way * v / gain, stiff, push });
             }
         }
     }
@@ -577,7 +900,7 @@ impl Robot {
                             let v = (obody.velocity_at_point(p) - rbody.velocity_at_point(p)).dot(u);
                             let cap = mu * pt.data.impulse / dt;
                             // (a rigid touch sticks hard: saturated at 5 mm/s of slip)
-                            m.grips.push(Grip { collider: c, cap, v, stiff: cap / 0.005 });
+                            m.grips.push(Grip { collider: c, cap, v, stiff: cap / 0.005, push: 0.0 });
                         }
                     }
                 }
@@ -802,7 +1125,7 @@ impl Robot {
     pub fn pre_step(&mut self, physics: &mut PhysicsWorld, rollers: &Rollers, pieces: &[crate::pieces::Piece], soft: &crate::algae::Soft, dt: f32) {
         // the code
         {
-            let mut io = Io { cmd: self.cmd, dt, joints: &mut self.joints, speeds: &mut self.speeds, seen: &self.seen, enabled: self.enabled, near_station: self.near_station, reef_gap: self.reef_gap, facing: self.facing, volts: &mut self.volts, motors: &mut self.motors };
+            let mut io = Io { cmd: self.cmd, dt, joints: &mut self.joints, speeds: &mut self.speeds, seen: &self.seen, enabled: self.enabled, near_station: self.near_station, reef_gap: self.reef_gap, facing: self.facing, reef_algae_high: self.reef_algae_high, volts: &mut self.volts, motors: &mut self.motors };
             self.brain.update(&mut io);
         }
         // the motors: each at the volts its group's set to (or that give the speed asked of it
@@ -855,5 +1178,7 @@ impl Robot {
             let sp = motor.unwrap_or_else(|| self.speeds.iter().find(|(g, _)| *g == r.group).map(|(_, s)| *s).unwrap_or(0.0));
             rollers.speed(r.collider, sp);
         }
+        let poses = self.link_poses(next);
+        self.hold_step(physics, next, &poses, dt);
     }
 }

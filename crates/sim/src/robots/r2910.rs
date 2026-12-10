@@ -8,7 +8,9 @@
 //!     ground, the CORAL STATION or a mark, and puts it out either end; an upper compliant roller
 //!     over the horizontal wheels takes an ALGAE (from the ground or the REEF) into the mouth with
 //!     them. Every part where their CAD has it (build()); the intake rides just over the carpet.
-//! The CORAL is held by those wheels alone, and leaves by them: nothing moves it but its contacts.
+//! A piece comes to those wheels by its contacts alone; once it's among them, what they do to it
+//! is their hold (build()'s `holds`, robot.rs `Hold`): gripped as hard as they'd really grip it,
+//! through the arm's real moves, rolled as they turn, and let go where they end.
 //!
 //! Its code follows theirs (github.com/FRCTeam2910/2025CompetitionRobot-Public: IntakeSubsystem,
 //! Superstructure, ArmSubsystem, ArmPoseConstants, Constants):
@@ -22,9 +24,10 @@
 //!   - the arm's poses theirs (their shoulder's zero, level forward, and their wrist's, the intake in
 //!     line with the arm, are ours): stowed with the arm down and the intake folded up over it,
 //!     carrying a CORAL with the arm up, L2-L4 scored over the back with the intake pointing where
-//!     theirs points (and L2, L3 over the front, as their _FRONT poses, out through the channel's
-//!     back, when the robot's front faces the REEF more: their RobotState's choice), L1 and the NET
-//!     as theirs; its sequencing theirs (the extension in until the
+//!     theirs points (and over the front, as their _FRONT poses, out through the channel's back,
+//!     when the robot's front faces the REEF more: their RobotState's choice), the REEF's ALGAE
+//!     taken with either end the same way, at the level the face's is at (theirs from its tag),
+//!     L1 and the NET as theirs; its sequencing theirs (the extension in until the
 //!     shoulder's within 40 degrees of its target, the shoulder upright before coming in from L4,
 //!     the wrist short of 130 degrees until the extension's past 27 in) and its joints' speeds.
 
@@ -34,7 +37,7 @@ use rapier3d::math::{Pose, Rotation, Vector};
 use crate::drive::DriveCfg;
 use crate::field::IN;
 use crate::pieces::{Kind, CORAL_OR};
-use crate::robot::{At, Brain, Build, Io, Joint, JointKind, Parent, Side, Sides, Zone};
+use crate::robot::{At, Brain, Build, Driver, Hold, Io, Joint, JointKind, Parent, Side, Sides, Zone};
 use crate::rollers::{MotorKind, Roller};
 
 /// the arm's pivot (robot frame: x forward, y up), the arm's length retracted (pivot to wrist), the
@@ -59,6 +62,15 @@ const CORAL_AT: f32 = 0.21;
 /// (and where it is in it carried to the REEF to score over the front: slid back into the channel,
 /// whose back end then points down and forward, to where the vertical wheels hold its front half)
 const FRONT_CORAL_AT: f32 = 0.06;
+/// how far a CORAL's middle is rolled either way from there before the vertical wheels are off it
+/// (m): in, until its front end's past them out the channel's back; out, until its back end's
+/// come in between them at the mouth
+const CORAL_BACK: f32 = 0.26;
+const CORAL_OUT: f32 = 0.11;
+/// (so where its middle is as it leaves them out the back, and, scoring L4 over the front, how far
+/// up the channel's line from the post's top that is: its lower end at the top)
+const BACK_OUT_AT: f32 = CORAL_AT - CORAL_BACK;
+const L4_FRONT_OVER: f32 = 0.17;
 /// the vertical wheels (4 in compliant wheels): along the channel, either side of it, their heights,
 /// their radius and half-thickness
 const VW_X: f32 = 0.1395;
@@ -72,6 +84,14 @@ const HW: [f32; 3] = [0.2505, -0.0555, 0.0255];
 const UR: [f32; 3] = [0.2775, 0.125, 0.025];
 /// a held ALGAE's middle: in the mouth, against both (their code takes and holds one with them)
 const ALGAE_AT: [f32; 2] = [0.4746, 0.0039];
+/// how much faster than the horizontal wheels' surface an ALGAE between them and the upper roller
+/// is rolled: its skin at each runs along the roller's at 0.39 of the ball's own speed (the angle
+/// of each roller's tread to the line out between them), so with none slipping it'd leave at 2.54
+/// of the wheels' surface speed, or 1.74 of the upper roller's, which its gearing runs slower: one
+/// of them always slips, and it goes between the two
+const ALGAE_GAIN: f32 = 2.0;
+/// how far into the ball's skin the two rollers hold it (m): the dents they leave in it, stalled
+const ALGAE_IN: f32 = 0.045;
 
 /// The arm's joints for the wrist's reference point `at` (on the wrist's x axis, `e` along it) at
 /// robot-frame (x, y), the wrist pointing `pitch` (rad, from forward, up +): pivot, extension, wrist
@@ -192,8 +212,6 @@ pub struct Spectre {
     /// degrees of the one that puts its back to the nearest face, else its front; kept while the
     /// arm's out there
     side: Side,
-    /// (taking a REEF ALGAE: whether it's already gone a level up or down for the one it saw there)
-    switched: bool,
 }
 
 
@@ -264,13 +282,16 @@ impl Spectre {
                 // onto the tip: placed as over the back, that end just short of the tip, along the
                 // line their pose points it. The CORAL's where it's carried there, deep in the
                 // channel (FRONT_CORAL_AT), not where it's taken in: carrying it, the channel's back
-                // end points down and forward and it's slid back there. (L4_CORAL_FRONT, 110.5
-                // degrees, isn't used: sides())
-                let (h, pitch) = match l { 2 => (31.875 * IN, 156.0), _ => (47.625 * IN, 151.0) };
+                // end points down and forward and it's slid back there.
+                // L4_CORAL_FRONT (110.5 degrees): the channel's back end 70 degrees down at the post,
+                // its line through the post's top; the CORAL, rolled back down the channel, leaves
+                // the vertical wheels (BACK_OUT_AT) with its lower end at the top, the post in it)
+                let (h, pitch) = match l { 2 => (31.875 * IN, 156.0), 3 => (47.625 * IN, 151.0), _ => (72.0 * IN, 110.5) };
                 let a = pitch * d;
                 let tip = self.standoff() + (16.75 + 2.34) * IN;
                 let along = if l == 2 { 0.17 } else { 0.22 };
-                reach(tip + a.cos() * along, h + a.sin() * along, a, FRONT_CORAL_AT, CH_Y)
+                if l == 4 { reach(tip + a.cos() * L4_FRONT_OVER, h + a.sin() * L4_FRONT_OVER, a, BACK_OUT_AT, CH_Y) }
+                else { reach(tip + a.cos() * along, h + a.sin() * along, a, FRONT_CORAL_AT, CH_Y) }
             }
             // (an ALGAE on the REEF: L3_REEF_ALGAE_FRONT (24 in, 65.2, -70) and L2_REEF_ALGAE_FRONT
             // (11 in, 57.6, -65), held there all the time it's taken and backed away with: the intake
@@ -278,7 +299,11 @@ impl Spectre {
             // (standoff), where a ball held at the mouth would be 0.82 / 0.79 m out from the
             // robot's middle; the one resting there is 0.60 m out, so the rollers press 20 cm into it,
             // its back against the REEF, until the motor stalls under it)
-            // (their L3/L2_REEF_ALGAE_BACK, over the back, aren't used: sides())
+            // (over the back, their L3/L2_REEF_ALGAE_BACK, (24 in, 105, 112) and (7 in, 105, 100): the
+            // arm up and back over the robot, the mouth pointing back and 37 and 25 degrees down at
+            // the ball)
+            Pose2910::AlgaeReef(true) if self.side == Side::Back => arm(24.0, 105.0, 112.0),
+            Pose2910::AlgaeReef(false) if self.side == Side::Back => arm(7.0, 105.0, 100.0),
             Pose2910::AlgaeReef(true) => arm(24.0, 65.2, -70.0),
             Pose2910::AlgaeReef(false) => arm(11.0, 57.6, -65.0),
             // (GROUND_ALGAE, (0 in, 32, -85): the intake pointing down at one on the carpet against
@@ -307,11 +332,7 @@ const Z_FRONT: usize = 1;
 const Z_FL: usize = 2;
 const Z_FR: usize = 3;
 const Z_ALGAE: usize = 4;
-/// (and, for the REEF's ALGAE, where one would be a level up or down: their code knows which level a
-/// face's ALGAE is at from its tag; here, by seeing it there)
 const Z_ALGAE_HELD: usize = 5;
-const Z_ALGAE_UP: usize = 6;
-const Z_ALGAE_DOWN: usize = 7;
 
 impl Brain for Spectre {
     fn update(&mut self, io: &mut Io) {
@@ -334,10 +355,9 @@ impl Brain for Spectre {
         // (off the REEF, their drive takes the intake in to the ALGAE only once the arm's at its pose
         // (Superstructure.intakeAlgaeFromReef: to its intermediate point until the arm's
         // reachedSetpoint), so the rollers meet the ball with the arm still. Here the arm can still be
-        // on its way as it comes in (it goes a level up or down once it sees which the face's ALGAE is
-        // at, which their code knows from the face's tag before it goes in): a stall then, the
-        // rollers pushed into the ball by the arm, not yet pulling it into the mouth, isn't counted;
-        // they must spin up free again with the arm there)
+        // on its way as it comes in: a stall then, the rollers pushed into the ball by the arm, not
+        // yet pulling it into the mouth, isn't counted; they must spin up free again with the arm
+        // there)
         let reef_moving = matches!(self.pose, Pose2910::AlgaeReef(_)) && !set;
         if taking && self.intake == Intake::CollectAlgae && !reef_moving {
             if !self.allowed { self.allowed = top.supply.abs() <= TOP_SPUN_UP_A && top.rps <= -TOP_SPUN_UP_RPS; }
@@ -352,11 +372,10 @@ impl Brain for Spectre {
                 if l == 4 { self.pose = Pose2910::Net; } else if l == 1 { self.pose = Pose2910::Processor; }
             } else if self.coral {
                 self.raise = true;
-            } else if (l == 3 || l == 2) && !matches!(self.pose, Pose2910::AlgaeReef(_)) {
-                // (a REEF ALGAE at the level pressed; pressed again while it's taking one, it stays at
-                // the level it's found the face's ALGAE at: their code takes the level from the face)
-                self.pose = Pose2910::AlgaeReef(l == 3);
-                self.switched = false;
+            } else if l == 3 || l == 2 {
+                // (a REEF ALGAE: at the level the face's is at, whichever was pressed: their code
+                // takes the level from the face's tag)
+                self.pose = Pose2910::AlgaeReef(io.reef_algae_high);
             }
         }
         // (their code drives to the BRANCH first and moves the arm to score only once it's lined up
@@ -364,16 +383,12 @@ impl Brain for Spectre {
         // swinging the arm out while the robot's still turning to it)
         // (which end to the REEF: chosen afresh each step, as their periodic does, but kept once the
         // arm's out there scoring)
-        if !matches!(self.pose, Pose2910::Level(_)) { self.side = self.sides(At::Reef).pick(io.facing.reef); }
+        if !matches!(self.pose, Pose2910::Level(_) | Pose2910::AlgaeReef(_)) { self.side = self.sides(At::Reef).pick(io.facing.reef); }
         if self.raise && self.coral && (io.reef_gap < 0.7 || self.level == 1) { self.pose = Pose2910::Level(self.level); }
         if !self.coral { self.raise = false; }
-        if let Pose2910::AlgaeReef(high) = self.pose {
-            // (once: seen a level up or down, it goes there and stays, as their code, which knows the
-            // face's ALGAE's level from its tag, goes straight to the one; going back and forth on
-            // what its long sensing zones see of the next face's ALGAE, it never took either)
-            if !self.algae && !self.switched && !high && io.has(Z_ALGAE_UP, Kind::Algae) { self.pose = Pose2910::AlgaeReef(true); self.switched = true; }
-            if !self.algae && !self.switched && high && io.has(Z_ALGAE_DOWN, Kind::Algae) { self.pose = Pose2910::AlgaeReef(false); self.switched = true; }
-        }
+        // (and the face it's nearest now, until it's in at one: driven round the REEF, the arm
+        // follows the faces' levels)
+        if matches!(self.pose, Pose2910::AlgaeReef(_)) && !self.algae && io.reef_gap > 0.5 { self.pose = Pose2910::AlgaeReef(io.reef_algae_high); }
         // (an ALGAE let go only once the arm's where it puts it from, as their driver does: the
         // scripted one asks a set time after it's stopped, while ours, gentler with a ball than
         // their profiles, may still be on its way)
@@ -425,26 +440,7 @@ impl Brain for Spectre {
         if self.coral && self.pose == Pose2910::Stow { self.pose = Pose2910::HoldCoral; }
         if self.algae && self.pose == Pose2910::Stow { self.pose = Pose2910::HoldAlgae; }
         // (every move on their MotionMagic profiles (ArmConstants: one per joint, whatever it holds),
-        // but where the sim can't hold a piece through them: a sim compensation, not their code.
-        // Carrying a piece the joints keep within what this arm moved it at before (their profiles'
-        // 0.6 of the speed and 0.36 of the acceleration with a CORAL; with an ALGAE 0.45 and 0.2,
-        // the wrist 0.3 and 0.09), and within their motors' speed. The CORAL here is held only on
-        // the corners of the four vertical wheels, cradled between the upper and lower pairs, and
-        // the wrist's full 4500 deg/s/s works it out past the lower ones (80 of 120 intakes kept it
-        // at the full profile); the ball, held where its wedge between the two rollers and their pull
-        // balance, is flung out of the mouth as the arm swings up from the REEF or the carpet (none
-        // of 20 kept)
-        {
-            let throwing = self.pose == Pose2910::Net && self.eject > 0.0;
-            let carrying = self.algae && !throwing && !matches!(self.pose, Pose2910::AlgaeReef(_) | Pose2910::AlgaeGround);
-            let d = std::f32::consts::PI / 180.0;
-            for (k, (j, v, a)) in [("pivot", 600.0 * d, 216.0 * d), ("extend", 120.0 * IN, 144.0 * IN), ("wrist", 1200.0 * d, 1620.0 * d)].into_iter().enumerate() {
-                let (rv, ra) = SPEEDS[k];
-                let jt = io.joint(j);
-                (jt.vmax, jt.amax) = if self.coral { (rv.min(v), ra.min(a)) } else if carrying { let (av, aa) = [(450.0 * d, 121.5 * d), (90.0 * IN, 81.0 * IN), (600.0 * d, 405.0 * d)][k]; (rv.min(av), ra.min(aa)) } else { (rv, ra) };
-                jt.slow = 1.0;
-            }
-        }
+        // within their motors' speed: SPEEDS, as build() gives the joints)
         let [p, e, w] = self.joints_for(self.pose);
         // their arm's sequencing: the extension in until the shoulder's within 40 degrees of where
         // it's going; coming down from L4, the shoulder upright (75-91 degrees) before the
@@ -473,24 +469,18 @@ impl Brain for Spectre {
     fn holding(&self) -> (bool, bool) { (self.coral, self.algae) }
     fn level(&self) -> u8 { self.level }
     fn wants_coral(&self) -> bool { !self.coral && !self.algae }
-    // (at the REEF, a CORAL either end, their poses having both, L2-L4_CORAL_FRONT and _BACK,
-    // chosen as their RobotState chooses (`side`); L1 over the front only, as their scoreL1
-    // (L1_CORAL_FRONT, turned to put its front to the face). L4 over the back only here:
-    // L4_CORAL_FRONT points the channel's open back end 70 degrees down at the post, and the CORAL,
-    // which their braked wheels hold there, slides out of ours as the arm extends, before the
-    // robot's in over the post (6-12 of 30 over the front, against 24 over the back). The REEF's
-    // ALGAE over the front only here: their L2/L3_REEF_ALGAE_BACK point the mouth 25-37 degrees
-    // down, and ours lets the ball roll out of it as it backs off the REEF (12 of 20 over the
-    // back, against 20 of 20 over the front). Off the carpet, the NET and the PROCESSOR, the front:
-    // one pose each (GROUND_ALGAE, NET_ALGAE, PROCESSOR_ALGAE; the way their moveAlgaeToNetPosition
-    // and moveAlgaeToProcessorPosition turn the robot doesn't swing the arm round). Once it's out
-    // there scoring, and backing off after, the end it chose)
+    // (at the REEF, either end: their poses have both for a CORAL, L2-L4_CORAL_FRONT and _BACK,
+    // and for its ALGAE, L2/L3_REEF_ALGAE_FRONT and _BACK, chosen as their RobotState chooses
+    // (`side`); L1 over the front only, as their scoreL1 (L1_CORAL_FRONT, turned to put its front
+    // to the face). Off the carpet, the NET and the PROCESSOR, the front: one pose each
+    // (GROUND_ALGAE, NET_ALGAE, PROCESSOR_ALGAE; the way their moveAlgaeToNetPosition and
+    // moveAlgaeToProcessorPosition turn the robot doesn't swing the arm round). Once the arm's out
+    // there, and backing off after, the end it chose)
     fn sides(&self, at: At) -> Sides {
-        if at != At::Reef || !self.coral && !matches!(self.pose, Pose2910::Level(_)) { return Sides::Front }
-        if matches!(self.pose, Pose2910::Level(_)) { return if self.side == Side::Back { Sides::Back } else { Sides::Front } }
-        // (a CORAL held but no level asked for yet: whichever end it's facing it with)
-        if !self.raise { return Sides::Either }
-        match self.level { 1 => Sides::Front, 4 => Sides::Back, _ => Sides::Either }
+        if at != At::Reef { return Sides::Front }
+        if matches!(self.pose, Pose2910::Level(_) | Pose2910::AlgaeReef(_)) { return if self.side == Side::Back { Sides::Back } else { Sides::Front } }
+        if self.coral && self.raise && self.level == 1 { return Sides::Front }
+        Sides::Either
     }
     fn side(&self, at: At) -> Side { self.sides(at).pick(if self.side == Side::Back { -1.0 } else { 1.0 }) }
     // (driven up to the PROCESSOR: theirs with the arm already down, the ball poked into the
@@ -625,10 +615,6 @@ pub fn build() -> Build {
         // rattles in them run full, and wherever it's rolled across the intake's width: their code
         // knows it by the wheels' motor slowing under it)
         Zone { on: Parent::Link(2), center: Vector::new(ALGAE_AT[0] - 0.06, ALGAE_AT[1] - 0.02, 0.0), half: Vector::new(0.11, 0.11, 0.16), ends: false },
-        // (where one would be a level up or down, out ahead of the intake: their code knows it from
-        // the face's tag as it drives up; seen here before the intake's under it)
-        Zone { on: Parent::Link(2), center: Vector::new(ALGAE_AT[0] + 0.5, ALGAE_AT[1] + 0.40, 0.0), half: Vector::new(0.7, 0.12, 0.15), ends: false },
-        Zone { on: Parent::Link(2), center: Vector::new(ALGAE_AT[0] + 0.5, ALGAE_AT[1] - 0.40, 0.0), half: Vector::new(0.7, 0.12, 0.15), ends: false },
     ];
     Build {
         team: "2910",
@@ -645,6 +631,32 @@ pub fn build() -> Build {
         joints,
         parts,
         zones,
-        brain: Box::new(Spectre { pose: Pose2910::Stow, level: 4, intake: Intake::Off, eject: 0.0, raise: false, coral: false, algae: false, lost: 0.0, gone: 0.0, allowed: false, pending: false, side: Side::Front, switched: false }),
+        holds: vec![
+            // (a CORAL in the channel: the four vertical wheels have it, cradled between the upper and
+            // lower pairs, from where its end comes in between them (its middle 11 cm out past its
+            // seat) to where its other end leaves them out the back. The horizontal wheels at the
+            // mouth, a full row of flex wheels across its top, grip it as hard as the two side pairs
+            // together while it's under them too: run slower than the side wheels, as their L1 has
+            // them (a volt against two and a half), they hold it back, and it's let out at a walk. On
+            // their own they hold nothing up (the channel's open underneath), so past the vertical
+            // wheels it's let go, to drop from the mouth or fly from it as fast as it was going.
+            // Forward they all roll it in)
+            Hold { touch: vec!["left", "right"], ..Hold::coral(Parent::Link(2), Vector::new(CORAL_AT, CH_Y, 0.0), Vector::X,
+                vec![Driver::new("left", -1.0, -CORAL_BACK, CORAL_OUT), Driver::new("right", -1.0, -CORAL_BACK, CORAL_OUT), Driver::new("top", -1.0, -0.11, CORAL_OUT).share(2.0)]) },
+            // (an ALGAE in the mouth: the horizontal wheels and the upper roller, on their one motor,
+            // have it once it's in between them, draw it in, squeezed into its skin (ALGAE_IN), and
+            // stall on it there: their code knows a held ball by the motor slowed under it to 20 rps
+            // (TOP_HAS_ALGAE_RPS), which at its 30 A supply limit is 1.7 N m at the motor, 480 N at
+            // the wheels' surface. It's rolled along the line away from the pair of them, and, wedged
+            // between two rollers turning against each other, faster than either's surface
+            // (ALGAE_GAIN). Let out, its squeezed skin springs it out of them too: 3.5 m/s out of the
+            // mouth at the NET with their 12 V, as it left by contact before (3.6); into the NET from
+            // 3.3 to 4.3)
+            {
+                let out = Vector::new(ALGAE_AT[0] - (HW[0] + UR[0]) / 2.0, ALGAE_AT[1] - (HW[1] + UR[1]) / 2.0, 0.0).normalize();
+                Hold { touch: vec!["top"], gain: ALGAE_GAIN, grip: 480.0 / ALGAE_GAIN, squeeze: ALGAE_IN, accept: [0.10, 0.0], ..Hold::algae(Parent::Link(2), Vector::new(ALGAE_AT[0], ALGAE_AT[1], 0.0) - out * ALGAE_IN, out, vec![Driver::new("top", 1.0, -0.15, ALGAE_IN + 0.01)]) }
+            },
+        ],
+        brain: Box::new(Spectre { pose: Pose2910::Stow, level: 4, intake: Intake::Off, eject: 0.0, raise: false, coral: false, algae: false, lost: 0.0, gone: 0.0, allowed: false, pending: false, side: Side::Front }),
     }
 }

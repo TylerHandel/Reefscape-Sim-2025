@@ -122,10 +122,11 @@ impl Roller {
 
 /// One touch on a motor's roller, as of the last step: how hard it can grip there (N: its normal
 /// force times the friction), how fast the piece's surface there moves along the roller's (m/s,
-/// relative to the roller, the way it turns forward), and how stiffly it sticks once it's not
-/// slipping (N per m/s)
+/// relative to the roller, the way it turns forward), how stiffly it sticks once it's not
+/// slipping (N per m/s), and what the piece pushes the roller round with whatever its speed (N at
+/// its surface, + the way it turns forward: a squeezed ball springing back out of a hold)
 #[derive(Debug, Clone, Copy)]
-pub struct Grip { pub collider: ColliderHandle, pub cap: f32, pub v: f32, pub stiff: f32 }
+pub struct Grip { pub collider: ColliderHandle, pub cap: f32, pub v: f32, pub stiff: f32, pub push: f32 }
 
 /// a motor's rotor (and what it turns, reflected through its gearing): an estimate (kg m^2): the
 /// datasheets give none, a Kraken X60's rotor is roughly a 0.25 kg, 2 cm radius cylinder. It only
@@ -208,7 +209,7 @@ impl Motor {
             self.grips.iter().map(|g| {
                 let Some((_, ratio, r)) = member(g.collider) else { return 0.0 };
                 let s = w / ratio * r;
-                (g.stiff * (s - g.v)).clamp(-g.cap, g.cap) * r / ratio
+                (g.stiff * (s - g.v) - g.push).clamp(-g.cap, g.cap) * r / ratio
             }).sum()
         };
         let f = |w: f32| self.torque_at(w, v) - load(w) - j * (w - self.w) / dt;

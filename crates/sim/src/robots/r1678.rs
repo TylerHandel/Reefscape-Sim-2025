@@ -902,6 +902,7 @@ pub fn build() -> Build {
         joints,
         parts,
         zones,
+        holds: Vec::new(),
         brain: Box::new(Citrus { pose: Pose1678::Stow, level: 4, eject: 0.0, out: 0.0, spit: false, exhaust: 0.0, coral: false, indexed: false, deb: [0.0; 2], jam: 0.0, clear: 0.0, l1: -1.0, algae: false, adeb: 0.0, since: 0.0, ascore: 0.0, beam: false, dip: 0.0, spun: 0.0, lost: 0.0, proc_in: false, switched: false, lifting: false }),
     }
 }

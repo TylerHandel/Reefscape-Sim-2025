@@ -15,14 +15,27 @@ moved by code, the robot isn't modeled right yet.
   motors: each joint moves toward its target no faster than its motor and gearing allow, and its
   parts are colliders that pieces meet.
 - **Every roller is modeled**: a roller is a collider whose surface moves (Rapier's contact hook
-  sets the contact's tangent velocity to the roller's surface speed), so a piece is pulled in,
-  pushed out or held only by friction and contact. Intakes, handoffs, indexers and end effectors
-  are chains of these. A roller a robot gives a motor (`Roller::motor`: Kraken X60/X44, NEO, NEO
+  sets the contact's tangent velocity to the roller's surface speed), so a piece is pulled in and
+  pushed out by friction and contact. Intakes, handoffs, indexers and end effectors are chains of
+  these. A roller a robot gives a motor (`Roller::motor`: Kraken X60/X44, NEO, NEO
   550, NEO Vortex, Falcon 500, Minion, from their datasheets, with its gearing, count and its
   controller's stator and supply current limits) turns as that DC motor does: free speed at its
   volts, slowing under what its rollers grip until it stalls, and its code reads its speed and
   currents (`Io::load`), as a team's code detects a held piece by its roller slowing. A roller
   without one runs at its set speed whatever the load.
+- **A gripper's hold is the sum of its wheels** (`Hold`, crates/sim/src/robot.rs). Compliant wheels
+  squeezing a piece hold it through an arm's full swing; rigid rollers on a moving link, touching it
+  at points, can't, and a robot slowed down until they could isn't the robot. So once a piece is in
+  among a gripper's wheels (touching them, in line with them, and them not putting one out), that
+  gripper's own parts stop colliding with it and one push each step stands for all of them: the
+  piece is carried with the gripper, rolled along its wheels at their surface speed, and drawn onto
+  their line, with no more force than the wheels could give. Along them that's their grip (past it
+  they slip); across them, their squeeze (past it the piece is pulled out and let go). A ball they
+  squeeze springs back out as they let it. Everything else still meets the piece by contact, the
+  wheels' motor turns against what moving it takes (and stalls on a ball pulled onto its stop, as
+  the real one does), and where the wheels end it's let go, moving as it was. It's taken where it
+  is: nothing jumps. Up to the wheels, and from them on, a piece moves by contact alone. A cup that
+  holds by vacuum (1690's) is the same kind of thing, and was already.
 - **An ALGAE wraps what presses it**: on a roller, pipe or edge its skin lies round the part's
   curve (as far as the part's inside the ball, to its sides, and no further than an edge's faces);
   pressed on evenly all along that arc, its friction there sums, round the part, to the same as a
