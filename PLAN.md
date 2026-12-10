@@ -1,0 +1,307 @@
+# Reefscape: what to improve, and how
+
+An analysis from 10 December 2026: where the game stands, how each robot compares with the real
+one, what the REBUILT game does well that this one should take, and an order of work.
+
+It was made by reading both games' code and docs, each team's published code, and what the teams
+themselves wrote about their robots (links at the end). Only three short timing runs were
+simulated. Videos weren't watched; where a fact comes from a forum post it says so.
+
+## In short
+
+1. **The weak point is how robots hold pieces.** A held CORAL or ALGAE stays in a gripper only by
+   friction on its wheel contacts, solved by the general physics engine. That is why pieces fall
+   out at real arm speeds, why results shift every time the shared physics changes, and why
+   checking a change takes hundreds of runs. 1690 is the exception: its suction cup holds a piece
+   with a joint, and it is the only robot near 100% at everything.
+2. **The fix: every gripper holds the way the suction cup does, limited by what its wheels could
+   really hold.** A piece still has to be driven into the gripper by the rollers. Once it's
+   seated, a joint carries it, as strong as the real grip and no stronger, and the rollers still
+   drive it in and out (section 2).
+3. **Each robot differs from the real one in a few specific ways** (section 3). The largest: 1678
+   really grips a CORAL from the inside; 2910's two funnel wheels are deliberately different and
+   the sim's are identical; 5940 scores L1 from its intake; 1690 drops an ALGAE into the NET from
+   a standstill; and no robot climbs.
+4. **REBUILT is a game; Reefscape is one robot on a field.** It has no other robots, AI drivers,
+   autos, climbing, fouls, ranking points, sound or campaign. REBUILT has all of these, and its
+   campaign logic can be reused as it is (section 4).
+5. **Testing should take minutes.** One 8 s scene runs in 0.3 to 1.1 s. The hours went on running
+   thousands of them across solver settings, six jobs at once. One built-in test run with fixed
+   settings and seeded starting positions replaces that (section 5).
+
+## 1. Where it stands
+
+Last measured on 30 November, over 20 solver settings for ALGAE and 5 for CORAL (the later merges
+were spot-checked at 5 settings and agreed):
+
+| Robot | CORAL picked up | CORAL scored (L1 to L4) | A whole CORAL cycle | ALGAE tests |
+|---|---|---|---|---|
+| 1690 | 95% | 97% | about 92% | 100% |
+| 1678 | 100% | 95% | about 95% | 60% (NET: 0%) |
+| 5940 | 99% | 88% | about 87% | 88% |
+| 2910 | 83% | 78% | about 65% | 81% |
+
+These are a scripted driver approaching squarely. A person driving at odd angles will do worse.
+REEFSCAPE is a game of single pieces placed on a 1 1/4 in pipe, so each step needs to be near 99%
+to feel right; REBUILT can live with 85% because it has hundreds of balls.
+
+What exists: the field with its pieces staged, scoring judged from where pieces are, the match
+clock, a human player feeding CORAL, four robots, cameras, menus, settings, the HUD, auto-updating
+releases. What doesn't: section 4.
+
+Sim speed on this 4-core machine, one robot, 8 s of match: 2910 0.31 s, 1690 0.33 s, 5940 1.13 s.
+5940 costs 3.5 times the others, which matters once six robots share the field.
+
+## 2. Holding pieces: the main change
+
+### Why raw contact isn't working
+
+- **Real speeds drop pieces.** Every joint now has its real top speed, but moves while carrying
+  are still capped below it, because without the caps 2910 kept 80 of 120 CORAL (109 with them)
+  and 1 ALGAE in 20, and 1678 at its real pivot speed scored 0 of 24. So cycle times didn't get
+  faster.
+- **Real features are switched off.** 2910's L4 over the front and its REEF ALGAE over the back
+  are disabled because the piece slides out of its open channel. The real robot does both.
+- **Every physics change moves every robot.** Changing which way the ball's friction acts on a
+  roller dropped 2910 from 115 of 140 to between 55 and 90, depending on the version, until its
+  grip number was retuned. Fixing a real collision bug on the REEF base cost 5940's L1 12 of 30
+  when it was tried. Each fix has needed a retune of all four robots.
+- **The one joint-held robot is the reliable one.** 1690's cup holds with a joint made where the
+  piece touches it. It scores 97% and passes every ALGAE test.
+
+A real compliant-wheel gripper squeezes a piece hard enough that it doesn't move in the gripper
+under normal arm motion. A joint with a force limit describes that better than a handful of
+rigid contact points solved in six passes.
+
+### What to build
+
+A **grip**: what a gripper's wheels do to a piece they have hold of, as one joint.
+
+1. **It engages only by touch.** The piece must be inside the gripper's mouth, touching its
+   rollers, with the rollers running inward, and (for a CORAL) lined up within what the real
+   funnel accepts. Until then everything is contact physics, as now. A bad approach still misses.
+2. **It starts where the piece is.** The joint is made at the piece's current position (as the
+   suction cup's is), so nothing jumps. The rollers then pull it to its seat at their real
+   surface speed.
+3. **Along the rollers it's driven, not locked.** The joint's free direction is the way the
+   wheels roll the piece. The roller motor drives it there with no more force than its grip
+   (friction times squeeze) and its motor's torque. So the team's code still nudges a CORAL
+   between its two sensors, the motor still slows and stalls under load, and ejecting is the
+   rollers driving the piece out until it leaves their reach.
+4. **Sideways it's sprung and can break.** Stiffness from the wheels' give; a holding limit from
+   the real squeeze. A hard enough hit, or a branch in the way, pulls the piece out and it falls.
+5. **The gripper's own parts stop colliding with a piece it holds** (they'd fight the joint).
+   Everything else still collides: the REEF, the field, other robots, the rest of this robot.
+6. **An ALGAE's grip** holds its middle at the seat with the ball's own air stiffness, and the
+   squeeze it implies feeds the drawn squash.
+
+The robots' code (the brains) barely changes: it already commands roller volts and reads sensors.
+Each robot declares its grips (seat, direction, reach, hold force) from its CAD.
+
+### What it should give
+
+- Carry caps removed, so real cycle times.
+- 2910's L4 front and REEF ALGAE back switched on.
+- Far less sensitivity to solver settings, so results stop moving with every shared change.
+- A target of 98% or better on every step in the test run of section 5.
+
+### What stays as it is
+
+Ground pickup, funnels, indexers and handoffs stay contact physics: three of four intakes are
+already at 95 to 100%. If a handoff proves flaky, the same grip can be used there (the indexer's
+wheels holding a CORAL until the end effector's take it).
+
+`DESIGN.md` says "nothing teleports". That still holds. The rule to add: a grip is the sum of its
+wheels' contacts, limited by what they could really hold.
+
+## 3. Each robot against the real one
+
+### 2910 Jack in the Bot, Spectre
+
+Right: the pivoting, telescoping arm and wrist; the intake that is also the scorer; its states and
+volts from their code; scoring L2 and L3 with either end (the team: "We decided to do both and
+added the front facing cameras").
+
+Wrong or missing:
+
+- **The two funnel wheels are identical in the sim.** The real ones are green and blue AndyMark
+  compliant wheels of different grip, because "with the same wheels on both sides the coral would
+  sometimes not go into the intake"; the difference lets it "move sideways and rotate into the
+  middle" (PatrickW, 2910). The sim shows exactly that failure: a CORAL lying across the mouth is
+  most of its 17% of missed pickups. Fix: give the two wheels their real durometers.
+- **L4 over the front and REEF ALGAE over the back are off** (section 2).
+- **L1.** The real robot can take a CORAL sideways and lay it across the trough, and stack a
+  second on it (their code's `INTAKE_CORAL_FROM_GROUND_HORIZONTALLY`, `SCORE_L1_*_BASE` and
+  `_TOP`; its last intake added two sensors "to enable easy horizontal scoring on L1"). The sim
+  only puts one in lengthwise.
+- **The marks.** Their code takes the CORAL and ALGAE standing on the marks
+  (`INTAKE_CORAL_FROM_MARK`, `INTAKE_ALGAE_FROM_MARK`, `MARK_PUNCH`). The pieces are staged there
+  but the robot has no way to take them.
+- **REEF to PROCESSOR** passes about half the time.
+- **No climber.** The real one is automatic once the cage is in its latches: it knows "based on
+  the RPS and current of the motor driving the climber intake wheels" (Sudhir, 2910).
+- Their autos use no paths ("There are no trajectories"): drive to a point, which is easy to port.
+
+### 5940 BREAD, Taiyaki
+
+Right: the any-orientation ground intake; the "gut" whose star wheels centre a CORAL for the
+handoff; one motor for the whole end effector; a CORAL kept in the gut while it holds an ALGAE;
+the NET scored with the elevator's momentum; its angles and sensing from their code.
+
+Wrong or missing:
+
+- **L1.** Late in the season they added "a deployable bar in the intake to be able to score L1"
+  (ianh, 5940): the intake holds the CORAL against the bar and spits it into the trough (their
+  code's `L1_INTAKE_HOLD` and `L1_SPIT_PIECE`). The sim scores L1 with the end effector only.
+- **The indexer is a stand-in.** Belts do what their asymmetric star wheels do. It works (99%
+  pickup), so it can stay, but the wheels drawn aren't what moves the piece.
+- **No climber.** Theirs "lowers spear to grab and centre cage", then winches in to twist it.
+- **It costs 3.5 times the other robots' computing.** Find out why before six robots play.
+
+### 1678 Citrus Circuits, SubLime
+
+Right: the full-width four-bar intake and funnel; the two-stage elevator with a pivoting end
+effector that has a CORAL side and an ALGAE side; the ALGAE intake on the other end, used for
+ground pickup and the PROCESSOR; the order it moves in, from their code.
+
+Wrong or missing:
+
+- **The CORAL grip.** Their page: "Two 2" compliance wheels grip the coral from the inside." The
+  sim grips the outside with a made-up claw, because only a BRANCH can enter the sim's CORAL.
+  Fix: let these two wheels into the bore (a collision group, as the BRANCHES have) and hold
+  with a grip along the CORAL's own axis. A CORAL on a mandrel can't fall off sideways, which is
+  why the real one is dependable.
+- **The NET never scores** (0 of 40). The ball leaves at about 2 m/s, which is about what the
+  real wheels would give it (9 V through 6:1 onto 3 in wheels, the ball rolling on the far bar).
+  The real robot makes that enough by releasing from under the NET at full height (their code:
+  62 in up, the robot's middle 34 in from the middle of the field). In the sim the shot peaks at
+  about 1.6 m, so the pose or the moment of release is wrong.
+- **Starting turned round it loses pieces** (L2: 9 of 30), since its hold fails in a turn.
+- **No climber.** Theirs "engages one of the deep cage bars using two spinning compliance wheels
+  and a latch system" and "pulls the cage back and down towards the center of the robot".
+- Their code finds CORAL on the carpet with a camera and uses that in its autos; the sim has no
+  such aid.
+
+### 1690 Orbit, Whisper
+
+Right: the vacuum wand. The team confirms it: "a small off-the-shelf suction cup" for CORAL and
+"a larger custom molded silicone cup that seals against the algae" (Korny, 1690). The sim has one
+cup for both.
+
+Wrong or missing:
+
+- **The intake is 5940's, borrowed.** The real one has "4 spinning top rollers", two of them
+  floating, "1 spinning kick up roller" and a ramp, on a folding four-bar, and is "not full robot
+  width". The CAD drawn is theirs; the physics under it isn't.
+- **The NET.** The real robot waits "for the robot to stop and everything to settle down", then
+  opens the valve; the ball leaves "at a very shallow angle", and their ALGAE succeeded 78 to
+  88% of the time at events. The sim lobs it on the swing and never misses.
+- **Ground ALGAE.** The team: "It's not good but it exists." The sim's works every time. Keeping
+  that is a choice; it's better than the real robot.
+- **The release is instant.** The real valve is at the bottom of the elevator, the delay before
+  the piece drops is "inconsistent", and a vacuum sensor tells the code whether it has a piece.
+- **The hold can't be broken.** The real one occasionally dropped an ALGAE on the backswing.
+- **The elevator and wand.** The real one is a "closed belt differential elevator" (yan, 1690),
+  which would explain why their CAD shows no motor on the wand: two motors at the base appear to
+  drive the lift and the swing together. The sim moves them separately, with an estimated wand
+  speed.
+- **Scoring with either end** comes from reading the CAD. Nothing the team wrote confirms it.
+- **Its real driver aids** aren't there: the robot picks the highest free level on the nearest
+  face by itself, L1 has "3 placing positions per face", and it drives itself to a REEF ALGAE.
+- Its climber isn't described anywhere public; it would come from the CAD.
+
+A yardstick from the team's own table: on Einstein the real robot averaged 32 pieces a match, 4.8
+of them in auto, and climbed every time.
+
+## 4. What REBUILT does well, and what to take
+
+| REBUILT has | Reefscape today | How to bring it over |
+|---|---|---|
+| Pieces inside a robot solved by a purpose-built solver in the robot's own frame, through the foam's measured force curve, stepped up to 960 times a second | Everything in the general engine, at 120 | The grip of section 2 is the same idea sized for one held piece |
+| A test bench per mechanism, with numbers set against what the team published (capacity, FUEL per second, range) | Whole scenes run across solver settings | Section 5, with the teams' numbers as targets |
+| "A match is the same every time from its seed" | The same per machine, but judged across solver settings | Fix the settings; vary seeded starting positions |
+| AI drivers, 1 v 1 and 3 v 3, AI against AI | One robot | The scripted scenes already drive every task; join them under a chooser, with REBUILT's `ai.rs` and `nav.rs` as the pattern |
+| Each team's autos, and an auto editor | AUTO driven by hand | 2910's (drive to a point) first, then 1678's and 5940's from their code |
+| Climbing | CAGES hang and score; no robot can climb | A climber per robot, its latch a grip on the CAGE |
+| Fouls and rules called | None | Pinning, the zones, CAGE protection; then ranking points, coopertition, and the human player throwing a PROCESSOR ALGAE at the NET |
+| Road to Einstein (`crates/campaign`: pure logic, only serde) | None | Copy the crate; give it ratings from headless AI matches |
+| 17 robots, in two tiers: full mechanisms, and a simpler physical hopper | 4, each months of work | A generic elevator-and-pivot robot built from grips, so a new robot is mostly its CAD and its poses |
+| Swerve from motor and tyre models, and sliding along a wall you push into | Motor-limited swerve | Take the wall slide |
+| A measured budget (CPU per simulated second), kept in the README | Not measured | Add it to the test run for 1 and 6 robots |
+| Sound, rumble and LEDs (browser version) | None | After the match exists |
+
+## 5. Testing in minutes
+
+One command, in the sim crate, that:
+
+- runs every robot through every task: ground and station pickup, L1 to L4 with each end, each
+  ALGAE task, and climbing once it exists;
+- uses fixed solver settings and 20 seeds a task, each seed moving the start a few centimetres
+  and degrees, the approach speed, and where the piece lies. That measures what a driver meets;
+  solver settings measure the engine;
+- stops a run as soon as its result is known, and uses every core;
+- prints one table and compares it with a saved baseline, so CI fails on a drop.
+
+About 1,000 runs at half a second each is a few minutes on four cores. Targets: 98% a step, and
+cycle times against the real robots' (1690's 32 pieces a match is the clearest).
+
+## 6. Looks
+
+- **Finish the ALGAE drawn squashed on the graphics card** (branch `work-squash`: one commit, two
+  of its six tests failing). After the grip, since the grip sets how a held ball is squeezed.
+- **Finish the wheel data fix** (branch `work-spinfix`, unsaved): 2910's four end-effector wheels
+  wobble about 6 mm, and several wheels turn too slowly because their sizes were measured off
+  the old broken meshes.
+- **Check every robot's collision shapes against its CAD**, as REBUILT did by slicing each hopper.
+  A tool that lists where the two differ by more than a centimetre in the mechanisms would find
+  the "touches a piece outside the end effector" and "passes through" cases in one go.
+- **A held piece sits where the CAD says** once grips exist, which fixes pieces held in the
+  wrong spot.
+- 1690's, 1678's and 5940's stand-in rollers: either model the real ones or accept that what's drawn
+  isn't what moves the piece.
+- Later: LEDs, a NET that moves, a flash when a piece scores, sound.
+
+## 7. Order of work
+
+1. **The test run** (section 5). Everything after is judged by it.
+2. **Grips on all four robots**, with the two finished parts of `work-grip`: friction by material
+   (sticky ALGAE rubber, from published data) and no collision face with more than four corners.
+   Then remove the carry caps, switch 2910's two features on, fix 1678's NET.
+3. **The real-robot fixes**: 2910's two wheel durometers, sideways L1 and the marks; 5940's L1
+   bar; 1678's inside grip; 1690's own intake, its NET drop and its level picker.
+4. **Climbing** for all four.
+5. **AI drivers, then 3 v 3 and autos**, with 5940's cost dealt with first.
+6. **Rules, ranking points and a results screen.**
+7. **The campaign, sound and rumble.**
+
+The looks items are small and can go alongside any step.
+
+## 8. Unfinished work from 30 November
+
+Three jobs were cut off by the usage limit. Their work is saved but not merged:
+
+- `work-grip`: two finished commits (the friction table; the four-corner fix) and an unfinished
+  retune of all four robots. Keep the two commits. Drop the retune: it's the treadmill section 2
+  ends.
+- `work-squash`: one commit, tests failing. Finish after step 2.
+- `work-spinfix`: wheel data edits, unsaved and unchecked. Small; finish any time.
+
+## Sources
+
+- 2910: [reveal thread](https://www.chiefdelphi.com/t/2910-robot-reveal-2025-spectre/494648),
+  [CAD and tech binder release](https://www.chiefdelphi.com/t/2910-cad-and-tech-binder-release-2025/500310),
+  [code](https://github.com/FRCTeam2910/2025CompetitionRobot-Public)
+- 5940: [team page](https://www.team5940.org/2025),
+  [CAD release thread](https://www.chiefdelphi.com/t/team-5940-bread-2025-cad-release/501347),
+  [code](https://github.com/BREAD5940/2025-Public)
+- 1678: [robot page](https://www.citruscircuits.org/2025-robot),
+  [code](https://github.com/frc1678/C2025-Public)
+- 1690: [reveal thread](https://www.chiefdelphi.com/t/orbit-1690-2025-robot-reveal-whisper/492064),
+  [CAD release thread](https://www.chiefdelphi.com/t/frc-orbit-1690-2025-robot-cad-release/501057)
+- REBUILT: [browser game](https://github.com/TylerHandel/rebuilt-sim-2026) (README, "Physical
+  mechanisms" and "What's simulated"), [native game](https://github.com/TylerHandel/rebuilt-sim-native)
+  (PLAN.md, docs/CAMPAIGN.md)
+
+The forum and page facts were read for this analysis by page readers and are quoted briefly. The
+tech binders (PDFs on Google Drive) and videos weren't read; they would settle the points marked
+as unconfirmed.
