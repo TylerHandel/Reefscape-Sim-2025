@@ -15,10 +15,12 @@ DESIGN.md for the rules it follows and the controls.
 off the carpet and from the CORAL STATION, scoring L1 to L4 as it faces and turned round, each
 ALGAE task) 20 times each, every time from a slightly different start: where the robot stands, where
 the piece lies and how it's turned, how fast it's driven at. It prints how often each task works and
-how long it takes: about 1,800 runs in two or three minutes on four cores, the same every time on
-one machine. `AGAINST=crates/sim/bench/baseline.tsv` shows each task's count beside the saved one,
+how long it takes: about 1,800 runs in three or four minutes on four cores, the same every time on
+one machine. A run in which a piece or the robot is ever flung (over 20 m/s) fails, whatever else
+it did. `AGAINST=crates/sim/bench/baseline.tsv` shows each task's count beside the saved one,
 `SAVE=<file>` writes a new one, `FAILS=1` lists the starts that failed, and
-`ONLY=<robot>:<task>:<seed> TRACE=1` runs one of them over again step by step. The solver's settings
+`ONLY=<robot>:<task>:<seed> TRACE=1` runs one of them over again step by step (`TRACE=3`: what the
+piece touches as well; `TRACE=4`: a CORAL against the BRANCH it's put on). The solver's settings
 stay the game's: what's measured is what a driver meets. Judge a change to a robot or to the physics
 by this table before and after (examples/bench.rs says what each task is).
 

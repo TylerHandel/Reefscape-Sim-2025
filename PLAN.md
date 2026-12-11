@@ -115,12 +115,57 @@ What was built, where it differs from section 2:
   pickup from 16 to 20 of 20.
 - Two test rows were added (REEF ALGAE taken turned round), so each robot now has 22 tasks.
 
-What's left, of 1,760 runs: 13 misses. 5940's ground intake, still contact alone, stalls an
-end-on CORAL on its front rollers when it's driven at gently (2 of 20: it gets it, but late); a
-first try at carrying it up the intake in a straight line made that worse (they pitch up and jam):
-it needs the rollers' real path, a line with a bend in it. L1 from the end effector misses 2 or 3
-in 20 on 5940 and 1678, where the real robots score L1 another way (step 3). The rest are single
-misses.
+**The friction table and the four-corner fix are in** (11 December), from `work-grip`. With the
+grips holding the pieces, friction from published data now moves almost nothing: 2910 is
+unchanged at 440 of 440, and the four robots together are at 1,747 of 1,760, as before it. In
+November the same change needed a retune of every robot. One thing did move: 1678's L1, where a
+CORAL let out at their 2 V (0.45 m/s) is left perched on the trough's lip and slid off it on
+the table's PVC on polycarbonate. It's let out at 0.9 m/s here (0.7 to 1.1 all lay it in the
+trough, 40 of 40), a stand-in until its real inside grip is modelled. 1678 is then 439 of 440.
+
+**Then the test run found three more things** (11 December), each of which a driver would
+have met:
+
+- **5940's ramp stopped a CORAL coming in end first, one time in three.** Its front edge stood
+  6 mm under the flex wheels' tops and ahead of their middle, and a CORAL's end riding up the
+  wheels butted into it. 1678 and 1690, on the same rollers, were given a lower, set-back edge in
+  November; 5940 now has it too. Over 60 starts a task its pickups went from 173 to 180 of 180,
+  and it takes one driven at gently in 2.4 s where it took 3.1.
+- **1690's cup crushed every CORAL it took, and one fast pickup in thirty threw the robot across
+  the field.** The cup sealed as soon as the engine had the pair in hand, which is 2 cm before
+  they touch: 12 mm off the CORAL, the wand still coming down at 0.7 m/s. The wand then drove the
+  sealed CORAL into the tray (a joint to a mechanism has all the force there is), and now and
+  then it shot out from under the cup at up to 170 m/s, taking the robot with it. A cup now
+  seals only with its lip on the piece; the mechanism stalls if a piece on the cup is forced
+  more than 6 mm off its place there (it was also jamming an ALGAE 23 cm into the PROCESSOR's
+  frame, at 2 kN); and past 3 cm the cup has lost the piece. So the hold can now be broken, by
+  force though not yet by a hard swing (section 3).
+- **1690 left one L3 CORAL in four standing on the BRANCH's tip.** It dropped the CORAL upright
+  over the slanted tip, and with L4's post just behind, it often stayed standing there against
+  the post (scored by the rules, the tip being in its mouth, but not what anyone means by
+  scored). At L3 it now leans the CORAL back 27 degrees toward the BRANCH's own slant, and let
+  go, it slides down onto it: 60 of 60 from either end, none left standing.
+
+Two things were added to the test run on the way, both worth keeping:
+
+- **`intake wide`**: a CORAL anywhere across the intake's width, not just in front of its
+  middle. All four take it (over 60 starts: 60, 60, 59 and 60 of 60).
+- **A run in which anything is flung fails**, whatever else it did (a piece or the robot over
+  20 m/s). That's what turned the cup's fault from two odd misses into a finding.
+
+| all 23 tasks, 20 starts each | with the grips | now |
+| --- | --- | --- |
+| 2910 | 440 of 440 | 460 of 460 |
+| 5940 | 434 of 440 | 458 of 460 |
+| 1678 | 434 of 440 | 459 of 460 |
+| 1690 | 439 of 440 | 460 of 460 |
+| all four | 1,747 of 1,760 | 1,837 of 1,840 |
+
+What's left: three misses. Two are 5940's L1 from its end effector, which leaves the CORAL
+perched on the trough's lip (the real robot scores L1 from its intake: step 3). One is a
+station pickup of 1678's, which over 60 starts is its weakest thing (57 of 60: the others take
+59 or 60): its way of taking one at the station is a stand-in for the real robot's, which backs
+up and takes it straight into the end effector (step 3 too).
 
 ## 1. Where it stands
 
@@ -293,7 +338,8 @@ Wrong or missing:
   that is a choice; it's better than the real robot.
 - **The release is instant.** The real valve is at the bottom of the elevator, the delay before
   the piece drops is "inconsistent", and a vacuum sensor tells the code whether it has a piece.
-- **The hold can't be broken.** The real one occasionally dropped an ALGAE on the backswing.
+- **The hold can't be broken by a swing.** The real one occasionally dropped an ALGAE on the
+  backswing. (Forced off the cup against something, it now comes off: Progress.)
 - **The elevator and wand.** The real one is a "closed belt differential elevator" (yan, 1690),
   which would explain why their CAD shows no motor on the wand: two motors at the base appear to
   drive the lift and the swing together. The sim moves them separately, with an estimated wand
@@ -374,8 +420,8 @@ The looks items are small and can go alongside any step.
 Three jobs were cut off by the usage limit. Their work is saved but not merged:
 
 - `work-grip`: two finished commits (the friction table; the four-corner fix) and an unfinished
-  retune of all four robots. Keep the two commits. Drop the retune: it's the treadmill section 2
-  ends.
+  retune of all four robots. **The two commits are in** (11 December, after the grips: see
+  Progress). The retune is dropped: it's the treadmill section 2 ended.
 - `work-squash`: one commit, tests failing. Finish after step 2.
 - `work-spinfix`: wheel data edits, unsaved and unchecked. Small; finish any time.
 

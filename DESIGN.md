@@ -37,8 +37,26 @@ moved by code, the robot isn't modeled right yet.
   is: nothing jumps. Wheels rolling a piece in off the carpet reach it a little ahead of where
   they could hold one up, and an intake whose wheels turn a CORAL lying across its mouth end first
   (2910's) turns it, at the rate they would, before it goes in. An indexer's wheels hold the same
-  way, and give the piece up to whatever takes it from them: the end effector's wheels, or a cup. Up to the wheels, and from them on, a piece moves by contact alone. A cup that
-  holds by vacuum (1690's) is the same kind of thing, and was already.
+  way, and give the piece up to whatever takes it from them: the end effector's wheels, or a cup.
+  Up to the wheels, and from them on, a piece moves by contact alone.
+- **A cup holds what its lip is on, and no harder than a cup could.** A vacuum cup (1690's) seals
+  only once its lip is on a piece, and holds it where it is against it. Its link can't force the
+  piece it carries into anything: forced more than 6 mm off its place on the cup (pressed on the
+  robot's own tray, a BRANCH, the PROCESSOR's frame) the mechanism stalls, as any other does
+  rather than crush a piece, and past 3 cm the cup has lost it. Sealed from where the engine first
+  sees the pair coming together (2 cm apart), with the wand still on its way down, every CORAL
+  taken was driven into the tray, and now and then one was shot out hard enough to throw the
+  robot across the field.
+- **Friction is by what the two surfaces are** (crates/sim/src/materials.rs). Every surface a piece
+  can touch says what it's made of (aluminium, polycarbonate, HDPE, painted steel, carpet, bumper
+  fabric, compliant wheels by their durometer, silicone, squish wheels, a vacuum cup's lip and so
+  on), and a contact with a piece takes that pair's coefficient from a table whose every value
+  names its source or says it's an estimate: the ALGAE's soft rubber is sticky on almost
+  everything, the CORAL's hard PVC slides on almost everything. Contacts with no piece in them
+  keep the engine's own.
+- **No collision hull has a face of more than four corners.** The engine's contact code uses only a
+  face's first four, so a CORAL on the REEF's hexagonal base sank 2 cm into it; such hulls are cut
+  into hulls of quads for rigid contacts and kept whole for the ALGAE's soft ones.
 - **An ALGAE wraps what presses it**: on a roller, pipe or edge its skin lies round the part's
   curve (as far as the part's inside the ball, to its sides, and no further than an edge's faces);
   pressed on evenly all along that arc, its friction there sums, round the part, to the same as a
