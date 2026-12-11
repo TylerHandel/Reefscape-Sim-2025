@@ -203,6 +203,9 @@ pub struct Hold {
     /// a CORAL lies any way in it, as it came (rollers that carry one however it's turned): not
     /// brought into line, and taken whatever way it lies
     pub free: bool,
+    /// it passes its piece on (an indexer's wheels): another of the robot's holds that would take
+    /// the piece takes it from this one, as a cup does
+    pub gives: bool,
     /// sideways: the most the wheels hold before it's pulled out of them (N)
     pub hold: f32,
     /// along: what the wheels can drive it with, their friction on it times their squeeze (N on the
@@ -230,11 +233,11 @@ impl Driver {
 impl Hold {
     /// a CORAL between wheels on `on`, seated at `seat`, rolled out along `out`
     pub fn coral(on: Parent, seat: Vector, out: Vector, drive: Vec<Driver>) -> Self {
-        Hold { kind: Kind::Coral, on, seat, out: out.normalize(), stop: None, squeeze: 0.0, drive, gain: 1.0, touch: Vec::new(), accept: [0.08, 0.6], turn: 0.0, lose: 0.12, span: None, free: false, hold: 300.0, grip: 150.0 }
+        Hold { kind: Kind::Coral, on, seat, out: out.normalize(), stop: None, squeeze: 0.0, drive, gain: 1.0, touch: Vec::new(), accept: [0.08, 0.6], turn: 0.0, lose: 0.12, span: None, free: false, gives: false, hold: 300.0, grip: 150.0 }
     }
     /// an ALGAE against rollers on `on`, seated at `seat` (where they stop it), rolled out along `out`
     pub fn algae(on: Parent, seat: Vector, out: Vector, drive: Vec<Driver>) -> Self {
-        Hold { kind: Kind::Algae, on, seat, out: out.normalize(), stop: Some(0.0), squeeze: 0.0, drive, gain: 1.0, touch: Vec::new(), accept: [0.07, 0.0], turn: 0.0, lose: 0.15, span: None, free: false, hold: 250.0, grip: 450.0 }
+        Hold { kind: Kind::Algae, on, seat, out: out.normalize(), stop: Some(0.0), squeeze: 0.0, drive, gain: 1.0, touch: Vec::new(), accept: [0.07, 0.0], turn: 0.0, lose: 0.15, span: None, free: false, gives: false, hold: 250.0, grip: 450.0 }
     }
     /// A piece's place against the hold's line, from where its middle is in the link's frame: how
     /// far along it from the seat, and how it's off the line: the part the wheels draw in, and the
@@ -770,7 +773,9 @@ impl Robot {
         while k < self.gripped.len() {
             let g = &self.gripped[k];
             let h = &self.holds[g.hold];
-            let keep = physics.bodies.get(g.piece).is_some_and(|b| {
+            // (kept while some of its wheels are on it and it's not pulled out of them; and until a
+            // cup, or another robot, has it)
+            let keep = !taken.contains(&g.piece) && physics.bodies.get(g.piece).is_some_and(|b| {
                 let (s, off, _) = h.place(frame(physics, h.on).inverse() * b.translation());
                 !self.on(h, s).is_empty() && off.length() <= h.lose
             });
@@ -794,7 +799,9 @@ impl Robot {
                     pair.has_any_active_contact() && physics.colliders.get(o).and_then(|x| x.parent()) == Some(piece)
                 })
             };
-            let found = pieces.iter().filter(|p| p.kind == h.kind && !taken.contains(&p.body) && !self.gripped.iter().any(|g| g.piece == p.body)).find(|p| {
+            // (not one another of its holds has, unless that one passes its piece on and this one
+            // doesn't)
+            let found = pieces.iter().filter(|p| p.kind == h.kind && !taken.contains(&p.body) && !self.gripped.iter().any(|g| g.piece == p.body && (h.gives || !self.holds[g.hold].gives))).find(|p| {
                 let b = &physics.bodies[p.body];
                 let (s, off, _) = h.place(lf.inverse() * b.translation());
                 let lying = (lf.rotation.inverse() * (*b.rotation() * Vector::X)).dot(h.out);
@@ -821,7 +828,13 @@ impl Robot {
             // (held, it isn't swept for what it might hit at speed: that sweep doesn't know the gripper's
             // parts round it are let through, and stops it short of them a step at a time; let go, it
             // is again)
-            let ccd = physics.bodies[piece].is_ccd_enabled();
+            let mut ccd = physics.bodies[piece].is_ccd_enabled();
+            // (passed on from another of its holds: that one lets go)
+            if let Some(k) = self.gripped.iter().position(|g| g.piece == piece) {
+                let g = self.gripped.remove(k);
+                for f in g.filters { physics.impulse_joints.remove(f, true); }
+                ccd = g.ccd;
+            }
             physics.bodies[piece].enable_ccd(false);
             self.gripped.push(Gripped { hold: hi, piece, filters, ccd, slip: false, dbg: (Vector::ZERO, Vector::ZERO, Pose::IDENTITY) });
         }

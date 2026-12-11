@@ -9,7 +9,9 @@
 //!     go over a BRANCH; or back, over the robot's back, for the end that faces the REEF more (the
 //!     wand's pivot is at the robot's middle, and nothing in the CAD stops it either way).
 //! The intake's rollers are laid out as 5940's proven intake (a heuristic, as for 1678); the wand
-//! and its cup are the CAD's. The cup holds what it touches while its pump runs (robot.rs).
+//! and its cup are the CAD's. The cup holds what it touches while its pump runs (robot.rs). A CORAL
+//! that's come onto the indexer's tray is in its wheels' hold (build()'s `holds`, robot.rs `Hold`):
+//! turned end first, centered, fed back to the stop, and given up to the cup there.
 //!
 //! ALGAE (their code isn't public: a heuristic, from what the CAD shows): the same cup, in the
 //! middle of the pump's 18 cm housing at the wand's tip, holds an ALGAE by its side.
@@ -40,7 +42,7 @@ use rapier3d::math::{Pose, Rotation, Vector};
 use crate::drive::DriveCfg;
 use crate::field::reef;
 use crate::pieces::{Kind, CORAL_OR};
-use crate::robot::{At, Brain, Build, Facing, Io, Joint, JointKind, Parent, Side, Sides, Zone};
+use crate::robot::{At, Brain, Build, Driver, Facing, Hold, Io, Joint, JointKind, Parent, Side, Sides, Zone};
 use crate::rollers::Roller;
 
 /// the frame's half length (29.5 in square)
@@ -574,10 +576,25 @@ pub fn build() -> Build {
         joints,
         parts,
         zones,
-        holds: Vec::new(),
+        holds: vec![
+            // (a CORAL in the indexer: its belt and its closing wheels have one that's come onto the
+            // tray, turn it end first, center it and feed it back to the stop under the wand, where
+            // the cup takes it from them)
+            Hold { touch: vec![vec!["feed"], vec!["belt"], vec!["funnel_r"], vec!["funnel_l"]], stop: Some(0.0), accept: [INDEX_WIDE, 0.6], turn: INDEX_TURN, gives: true,
+                ..Hold::coral(Parent::Chassis, Vector::new(0.0, TRAY + CORAL_OR, 0.0), Vector::X,
+                    vec![Driver::new("feed", -1.0, -0.03, FEED_REACH), Driver::new("belt", -1.0, 0.0, BELT_REACH)]) },
+        ],
         brain: Box::new(Orbit { pose: Pose1690::Stow, level: 4, coral: false, indexed: false, deb: [0.0; 3], vacuum: false, grab: 0.0, settle: 0.0, clear: 0.0, tries: 0, floor: false, scoop: 0.0, gone: 0.0, release: 0.0, lower: 0.0, algae: false, throw: 0.0, seal: false, side: None, side_at: At::Reef, facing: Facing::default(), switched: false }),
     }
 }
 
 /// half a CORAL's length
 const CORAL_LEN_HALF: f32 = crate::pieces::CORAL_LEN / 2.0;
+/// The indexer's hold: how far forward of the stop a CORAL's middle is with its back end at the
+/// closing wheels (0.02 m forward of the middle, 0.036 m in radius), and with it on the front of the
+/// tray's belt; how far off the tray's middle it takes one (the funnel's mouth); and how fast it
+/// turns one lying across end first (rad/s: an estimate, a quarter turn in a quarter second)
+const FEED_REACH: f32 = 0.02 + 0.036 + CORAL_LEN_HALF;
+const BELT_REACH: f32 = 0.50;
+const INDEX_WIDE: f32 = 0.13;
+const INDEX_TURN: f32 = 6.0;

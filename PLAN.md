@@ -34,14 +34,15 @@ simulated. Videos weren't watched; where a fact comes from a forum post it says 
 **Step 1, the test run: done** (10 December). `cargo run --release -p sim --example bench`; the
 README says how to use it. `crates/sim/bench/baseline.tsv` is the last saved table.
 
-**Step 2, grips: 2910, 5940 and 1678 done** (11 December). 1690, which holds by suction, is as
-it was (374 of 400).
+**Step 2, grips: done on all four** (11 December).
 
 | the 20 tasks measured before | before | after |
 | --- | --- | --- |
 | 2910 | 257 of 400 (64%) | 400 of 400 |
 | 5940 | 333 of 400 (83%) | 385 of 400 (96%) |
 | 1678 | 249 of 400 (62%) | 394 of 400 (98%) |
+| 1690 | 374 of 400 (94%) | 399 of 400 |
+| all four | 1,213 of 1,600 (76%) | 1,578 of 1,600 (99%) |
 
 | 2910, of 20 | before | after |
 | --- | --- | --- |
@@ -73,6 +74,12 @@ Over 60 starts a task, most of them not the ones it was worked on with, 2910 pas
 | CORAL from the station | 16 | 20 |
 | L4, taking the CORAL to scoring it | 5.3 s | 3.9 s |
 
+| 1690, of 20 | before | after |
+| --- | --- | --- |
+| CORAL off the carpet, driven at gently / fast | 17 / 17 | 20 / 20 |
+| CORAL from the station | 12 | 20 |
+| L2 / L3 | 17 / 18 | 20 / 19 |
+
 What was built, where it differs from section 2:
 
 - **The grip is one push each step, not an engine joint.** A joint from a piece to a moving
@@ -97,12 +104,18 @@ What was built, where it differs from section 2:
   mouth, from where its end comes under them, and one lying across the mouth is turned end first
   before it goes in, as the real intake's two wheel durometers do. This was step 3's item; it
   turned out to be what the last misses needed.
+- **1690's indexer has a hold too, and hands the CORAL to the cup.** Its cup already held by a
+  joint; what failed was upstream: a CORAL fed back fast went over the low stop and out of the
+  back of the robot, or sat jammed across the tray and was thrown out of the side. The indexer's
+  wheels now have one that's come onto the tray: it's turned end first, centered, fed back and
+  stopped at the stop, and given up to the cup when the cup takes it (`Hold::gives`).
 - Two test rows were added (REEF ALGAE taken turned round), so each robot now has 22 tasks.
 
-What's left on 5940 is its ground intake and indexer, which are still contact alone: a CORAL that
-comes in end-on stalls on the front rollers when driven at gently, and one from the station
+What's left is mostly 5940's ground intake and indexer, which are still contact alone: a CORAL
+that comes in end-on stalls on the front rollers when driven at gently, and one from the station
 misses 4 times in 20. A first try at carrying it up the intake in a straight line made end-on
 ones worse (they pitch up and jam): it needs the rollers' real path, a line with a bend in it.
+An indexer hold like 1690's is the next thing to try there.
 
 ## 1. Where it stands
 

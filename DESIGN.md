@@ -36,7 +36,8 @@ moved by code, the robot isn't modeled right yet.
   the real one does), and where the wheels end it's let go, moving as it was. It's taken where it
   is: nothing jumps. Wheels rolling a piece in off the carpet reach it a little ahead of where
   they could hold one up, and an intake whose wheels turn a CORAL lying across its mouth end first
-  (2910's) turns it, at the rate they would, before it goes in. Up to the wheels, and from them on, a piece moves by contact alone. A cup that
+  (2910's) turns it, at the rate they would, before it goes in. An indexer's wheels hold the same
+  way, and give the piece up to whatever takes it from them: the end effector's wheels, or a cup. Up to the wheels, and from them on, a piece moves by contact alone. A cup that
   holds by vacuum (1690's) is the same kind of thing, and was already.
 - **An ALGAE wraps what presses it**: on a roller, pipe or edge its skin lies round the part's
   curve (as far as the part's inside the ball, to its sides, and no further than an edge's faces);
