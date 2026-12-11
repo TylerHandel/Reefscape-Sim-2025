@@ -4,7 +4,9 @@
 //!     at it intaking;
 //!   - "station": the robot backs up to its CORAL STATION and intakes;
 //!   - "score<L>": holding a CORAL (taken from the carpet as in "intake"), it aligns to the REEF's
-//!     left BRANCH, raises to L<L> and scores.
+//!     left BRANCH, raises to L<L> and scores. REEF_NOALGAE=1 takes the REEF's ALGAE off first, as
+//!     a partner would have: with the face's ALGAE still on its BRANCHES, an L2 or L3 CORAL there
+//!     is shoved back off, as on the field.
 //! REEF_SHOT_EVERY=<n>[,<from>] saves one every n frames on the way too (<file>-<frame>.png).
 //! REEF_SHOT_CAMERA=<driver|follow|chase|overhead|broadcast>, REEF_SHOT_FLIP=1 and REEF_DS=<1-3> pick
 //! the camera; REEF_SHOT_EYE=<forward>,<up>,<right> looks at your robot from there (cam.rs);
@@ -38,6 +40,13 @@ impl Plugin for ShotPlugin {
 pub struct Script(pub std::sync::Mutex<sim::script::Script>);
 
 fn setup(script: Res<Script>, mut sim: ResMut<Sim>) {
+    if std::env::var("REEF_NOALGAE").is_ok() {
+        let w = &mut sim.0;
+        for (i, p) in w.pieces.iter().enumerate() {
+            let b = &mut w.physics.bodies[p.body];
+            if p.kind == sim::pieces::Kind::Algae && b.translation().y > 0.5 { b.set_translation(Vector::new(40.0 + i as f32, 0.3, 0.0), true); }
+        }
+    }
     script.0.lock().unwrap().setup(&mut sim.0, 0);
 }
 
