@@ -9,6 +9,7 @@ use rapier3d::prelude::*;
 use rapier3d::math::{Pose, Rotation, Vector};
 
 use crate::field::{group, IN};
+use crate::materials::{Material, WithMaterial};
 
 pub const CORAL_LEN: f32 = 11.875 * IN;
 pub const CORAL_OR: f32 = 4.5 * IN / 2.0;
@@ -39,6 +40,8 @@ pub fn coral(physics: &mut PhysicsWorld, p: Pose) -> RigidBodyHandle {
             .mass(CORAL_MASS)
             .friction(0.45)
             .restitution(0.15)
+            // (its PVC: its friction on each surface the table's, materials.rs, through the hook)
+            .material(Material::Pvc).active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS)
             .collision_groups(InteractionGroups::new(group::CORAL, group::not_branches(), InteractionTestMode::And)),
         Some(body),
     );
@@ -56,6 +59,7 @@ pub fn coral(physics: &mut PhysicsWorld, p: Pose) -> RigidBodyHandle {
                 .density(0.0)
                 .friction(0.4)
                 .restitution(0.1)
+                .material(Material::Pvc).active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS)
                 .collision_groups(InteractionGroups::new(group::BORE, group::REEF, InteractionTestMode::And)),
             Some(body),
         );
@@ -77,7 +81,8 @@ pub fn algae(physics: &mut PhysicsWorld, at: Vector) -> RigidBodyHandle {
         Some(body),
     );
     physics.insert_collider(
-        ColliderBuilder::ball(crate::algae::CORE_R).density(0.0).friction(crate::algae::MU).restitution(0.1).collision_groups(g).user_data(crate::algae::CORE),
+        ColliderBuilder::ball(crate::algae::CORE_R).density(0.0).friction(crate::algae::MU).restitution(0.1).collision_groups(g).user_data(crate::algae::CORE)
+            .active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS),
         Some(body),
     );
     body

@@ -81,8 +81,9 @@ pub const COR: f32 = 0.6;
 /// themselves). A damper, not a loss proportional to the squash: Rapier solves it implicitly, so it
 /// can't make a patch chatter.
 pub const ZETA: f32 = 0.11;
-/// the shell's friction (rubber): combined with the other surface's as Rapier does (average unless
-/// that one says otherwise: carpet 0.6 -> 0.8, the REEF's pipes 0.35 -> 0.68, a roller's tread 1.4)
+/// the shell's own friction coefficient, for a surface that says nothing of what it is (combined as
+/// Rapier would); everything a ball can touch says what it is, and the rubber's friction on it is the
+/// table's (materials.rs)
 pub const MU: f32 = 1.0;
 /// the rigid core: the ball flattened to this, top and bottom, is solid
 pub const CORE_R: f32 = ALGAE_R - 0.11;
@@ -518,11 +519,11 @@ impl Soft {
             // (the rubber's hysteresis: a damper, never pulling the ball back as it comes off)
             let mut c = 2.0 * ZETA * (k * m).sqrt();
             if approach < -1e-3 { c = c.min(f / -approach); }
-            // (friction: the two surfaces' coefficients combined as Rapier would, the roller's grip
-            // and all: its grip on an ALGAE, if it has its own)
+            // (friction: the rubber's on what it's pressed on, by the two materials (materials.rs);
+            // on something that says none, the two coefficients combined as Rapier would)
             let oc = &physics.colliders[t.other];
-            let of = rollers.get(t.other).and_then(|r| r.grip_algae).unwrap_or(oc.friction());
-            let mu = CoefficientCombineRule::combine(MU, of, CoefficientCombineRule::Average, oc.friction_combine_rule());
+            let mu = crate::materials::pair(Some(crate::materials::Material::Rubber), crate::materials::material(oc))
+                .unwrap_or_else(|| CoefficientCombineRule::combine(MU, oc.friction(), CoefficientCombineRule::Average, oc.friction_combine_rule()));
             // the patch's three joints, each a spring or a motor along the line from an anchor 1 m
             // back in the other body to the patch on the ball (so it acts along that line however
             // either turns this step): the normal's a spring at the force law, the surface's two ways

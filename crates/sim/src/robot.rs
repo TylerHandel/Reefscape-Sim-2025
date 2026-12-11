@@ -35,6 +35,7 @@ use rapier3d::math::{Pose, Rotation, Vector};
 use crate::drive::{DriveCfg, Drivetrain, SwerveDrive};
 
 use crate::field::{group, Alliance, IN};
+use crate::materials::{Material, WithMaterial};
 use crate::pieces::Kind;
 use crate::rollers::{Grip, Load, Motor, Roller, Rollers};
 
@@ -482,7 +483,7 @@ impl Robot {
         // low, where the battery and drive are)
         let frame_h = 0.12;
         chassis_colliders.push(physics.insert_collider(ColliderBuilder::cuboid(hl, frame_h / 2.0, hw).translation(Vector::new(0.0, 0.03 + frame_h / 2.0, 0.0))
-            .mass(b.mass * 0.8).friction(0.3).collision_groups(chassis_g), Some(body)));
+            .mass(b.mass * 0.8).friction(0.3).material(Material::Aluminium).collision_groups(chassis_g), Some(body)));
         // the bumpers round it
         let bt = BUMPER_T;
         let by = (BUMPER_Y0 + BUMPER_Y1) / 2.0;
@@ -494,7 +495,7 @@ impl Robot {
             (Vector::new(0.0, by, -hw - bt / 2.0), Vector::new(hl, bh, bt / 2.0)),
         ] {
             chassis_colliders.push(physics.insert_collider(ColliderBuilder::round_cuboid(h.x - 0.01, h.y - 0.01, h.z - 0.01, 0.01).translation(c).mass(b.mass * 0.05)
-                .friction(0.5).restitution(0.1).collision_groups(chassis_g), Some(body)));
+                .friction(0.5).restitution(0.1).material(Material::Bumper).collision_groups(chassis_g), Some(body)));
         }
         // the wheels: what it stands on (frictionless: the swerve's own model pushes it)
         let wx = hl - 0.07;
@@ -523,11 +524,13 @@ impl Robot {
         let mut wheel_on = Vec::new();
         for (on, cb, roller) in b.parts {
             let mut cb = cb.collision_groups(mech_g);
-            // (rollers: grippy treads, their grip what counts against whatever they touch)
+            // (a part that doesn't say what it is: aluminium, as a robot's plates and tubes are)
+            if crate::materials::material_of(cb.user_data).is_none() { cb = cb.material(Material::Aluminium); }
+            // (rollers: their treads, whose friction on each piece is the table's (materials.rs))
             // (a roller on a mechanism rides on its own sprung body: like the mechanism it's on (which
             // moves regardless of the field), it meets only the pieces)
             if let Some((_, r)) = &roller {
-                cb = cb.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS).friction(r.grip).friction_combine_rule(CoefficientCombineRule::Max);
+                cb = cb.active_hooks(ActiveHooks::MODIFY_SOLVER_CONTACTS).material(r.tread).friction(crate::materials::on_pvc(r.tread));
                 cb = cb.collision_groups(InteractionGroups::new(group::MECH, group::PIECE | group::CORAL, InteractionTestMode::And));
             }
             let target = match on { Parent::Chassis => body, Parent::Link(k) => links[k].body };
@@ -955,9 +958,8 @@ impl Robot {
                     if oc.user_data == crate::algae::SHELL { continue }
                     let Some(ob) = oc.parent() else { continue };
                     let obody = &physics.bodies[ob];
-                    // (an ALGAE's core: the roller's grip on an ALGAE)
-                    let g = if oc.user_data == crate::algae::CORE { r.grip_algae.unwrap_or(r.grip) } else { r.grip };
-                    let mu = CoefficientCombineRule::combine(g, oc.friction(), CoefficientCombineRule::Max, oc.friction_combine_rule());
+                    // (the tread's friction on the piece: the two materials')
+                    let mu = crate::materials::friction(col, oc);
                     for man in pair.manifolds() {
                         for pt in &man.points {
                             if pt.data.impulse <= 0.0 { continue }

@@ -12,18 +12,16 @@ use crate::rollers::Rollers;
 pub const DT: f32 = 1.0 / 120.0;
 
 /// The step's contact hook: an ALGAE's shell's contacts made to do nothing (its soft contacts are
-/// joints, algae.rs), and the rollers' surfaces moving
+/// joints, algae.rs); a piece's contacts (a CORAL's, an ALGAE's core's) given the friction of the
+/// two materials (materials.rs); and the rollers' surfaces moving
 pub struct Hooks<'a>(pub &'a Rollers);
 
 impl PhysicsHooks for Hooks<'_> {
     fn modify_solver_contacts(&self, ctx: &mut ContactModificationContext) {
         if crate::algae::neutralize(ctx) { return }
-        // (an ALGAE's core on a roller with its own grip on an ALGAE: that grip, combined with the
-        // core's as the patches' is (Max))
-        let core = |h: ColliderHandle| ctx.colliders.get(h).is_some_and(|c| c.user_data == crate::algae::CORE);
-        let ga = if core(ctx.collider1) { self.0.get(ctx.collider2) } else if core(ctx.collider2) { self.0.get(ctx.collider1) } else { None }.and_then(|r| r.grip_algae);
-        if let Some(g) = ga {
-            if let Some(m) = ctx.rigid_mut() { *m.friction = g.max(crate::algae::MU); }
+        let (c1, c2) = (&ctx.colliders[ctx.collider1], &ctx.colliders[ctx.collider2]);
+        if let Some(mu) = crate::materials::pair(crate::materials::material(c1), crate::materials::material(c2)) {
+            if let Some(m) = ctx.rigid_mut() { *m.friction = mu; }
         }
         self.0.modify_solver_contacts(ctx);
     }

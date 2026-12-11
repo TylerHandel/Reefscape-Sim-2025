@@ -45,6 +45,7 @@ use crate::drive::DriveCfg;
 use crate::field::{reef, IN};
 use crate::pieces::{Kind, CORAL_OR};
 use crate::robot::{Brain, Build, Command, Driver, Hold, Io, Joint, JointKind, Parent, Zone};
+use crate::materials::{Material, WithMaterial};
 use crate::rollers::{MotorKind, Roller};
 
 /// the frame's half length: 26.5 in square, as their CAD's frame rails are (±0.337 m) and as their
@@ -648,19 +649,19 @@ pub fn build() -> Build {
         // (bottom rollers: axis +z, positive carries a CORAL in along their tops: the 2 in
         // silicone-wrapped roller, the row of 2 in flex wheels)
         let c = at(0.553, 0.038);
-        parts.push((Parent::Link(0), cyl_z(0.30, 0.027, c), Some(("intake", roll(Vector::Z, c, 0.027, 0.0)))));
+        parts.push((Parent::Link(0), cyl_z(0.30, 0.027, c), Some(("intake", roll(Vector::Z, c, 0.027, 0.0).tread(Material::Silicone)))));
         let c = at(0.485, 0.114);
-        parts.push((Parent::Link(0), cyl_z(0.27, 0.025, c), Some(("intake", roll(Vector::Z, c, 0.025, 6000.0).press(-Vector::Y).travel(0.006)))));
+        parts.push((Parent::Link(0), cyl_z(0.27, 0.025, c), Some(("intake", roll(Vector::Z, c, 0.025, 6000.0).press(-Vector::Y).travel(0.006).tread(Material::Tpe(45))))));
         // (top rollers: axis -z, positive carries it in along their undersides. The 3 in front roller
         // swings free on its arms, up over a CORAL; the 5 in stars (60A, but a star's spokes bend:
         // far softer than a 60A wheel) and the 4 in squish wheels are sprung by their own give)
         let c = at(0.655, 0.14);
-        parts.push((Parent::Link(0), cyl_z(0.30, 0.054, c), Some(("intake", roll(-Vector::Z, c, 0.054, 250.0).press(Vector::Y).travel(0.08)))));
+        parts.push((Parent::Link(0), cyl_z(0.30, 0.054, c), Some(("intake", roll(-Vector::Z, c, 0.054, 250.0).press(Vector::Y).travel(0.08).tread(Material::Silicone)))));
         let c = at(0.586, 0.276);
-        parts.push((Parent::Link(0), cyl_z(0.24, 0.061, c), Some(("intake", roll(-Vector::Z, c, 0.061, 600.0).press(Vector::Y).travel(0.035)))));
+        parts.push((Parent::Link(0), cyl_z(0.24, 0.061, c), Some(("intake", roll(-Vector::Z, c, 0.061, 600.0).press(Vector::Y).travel(0.035).tread(Material::Tpe(60))))));
         for (x, y) in [(0.449, 0.305), (0.309, 0.311)] {
             let c = at(x, y);
-            parts.push((Parent::Link(0), cyl_z(0.14, 0.051, c), Some(("intake", roll(-Vector::Z, c, 0.051, 2500.0).press(Vector::Y).travel(0.02)))));
+            parts.push((Parent::Link(0), cyl_z(0.14, 0.051, c), Some(("intake", roll(-Vector::Z, c, 0.051, 2500.0).press(Vector::Y).travel(0.02).tread(Material::Squish)))));
         }
         // (the plate from the flex wheels onto the tray; the side plates; the wedges to the indexer)
         // (a ramp from among the flex wheels (its front edge 1.4 cm under their tops, so a CORAL
@@ -670,7 +671,7 @@ pub fn build() -> Build {
         let slope = (y1 - y0).atan2(x1 - x0);
         let n = Vector::new(-slope.sin(), slope.cos(), 0.0) * if slope.cos() < 0.0 { -1.0 } else { 1.0 };
         parts.push((Parent::Link(0), ColliderBuilder::cuboid(((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt() / 2.0 + 0.005, 0.006, 0.30)
-            .position(Pose::from_parts(at((x0 + x1) / 2.0, (y0 + y1) / 2.0) - n * 0.006, Rotation::from_rotation_z((y1 - y0).atan2(x1 - x0) + std::f32::consts::PI))).friction(0.3), None));
+            .position(Pose::from_parts(at((x0 + x1) / 2.0, (y0 + y1) / 2.0) - n * 0.006, Rotation::from_rotation_z((y1 - y0).atan2(x1 - x0) + std::f32::consts::PI))).material(Material::Polycarbonate), None));
         for s in [1.0f32, -1.0] {
             parts.push((Parent::Link(0), ColliderBuilder::cuboid(0.19, 0.17, 0.006).translation(at(0.47, 0.17) + Vector::new(0.0, 0.0, s * 0.345)), None));
             let (a, b) = (Vector::new(0.47, 0.0, s * 0.34), Vector::new(0.38, 0.0, s * 0.18));
@@ -688,12 +689,12 @@ pub fn build() -> Build {
     // right end dragged back and turns end first; one lying along it rides the belt back)
     // (only in front, where their star wheels are: further back, past where it's turned, it would
     // go on twisting a CORAL that's already end first)
-    parts.push((Parent::Chassis, ColliderBuilder::cuboid(0.13, 0.006, 0.085).translation(Vector::new(0.24, TRAY - 0.006, 0.085)), Some(("belt", Roller::belt(-Vector::X, 0.0, 0.0)))));
-    parts.push((Parent::Chassis, ColliderBuilder::cuboid(0.13, 0.006, 0.085).translation(Vector::new(0.24, TRAY - 0.006, -0.085)).friction(0.1), None));
+    parts.push((Parent::Chassis, ColliderBuilder::cuboid(0.13, 0.006, 0.085).translation(Vector::new(0.24, TRAY - 0.006, 0.085)), Some(("belt", Roller::belt(-Vector::X, 0.0, 0.0).tread(Material::Tpe(60))))));
+    parts.push((Parent::Chassis, ColliderBuilder::cuboid(0.13, 0.006, 0.085).translation(Vector::new(0.24, TRAY - 0.006, -0.085)).material(Material::Polycarbonate), None));
     // (the slick floor on back to the feed wheels: its top a little under the belt's and its front
     // edge tucked under it, so a CORAL's end rides off the belt onto it; an edge square to a CORAL's
     // end, even one it clears by a few mm, stops it dead)
-    parts.push((Parent::Chassis, ColliderBuilder::round_cuboid(0.297, 0.003, 0.167, 0.003).translation(Vector::new(0.07, TRAY - 0.0015 - 0.006, 0.0)).friction(0.1), None));
+    parts.push((Parent::Chassis, ColliderBuilder::round_cuboid(0.297, 0.003, 0.167, 0.003).translation(Vector::new(0.07, TRAY - 0.0015 - 0.006, 0.0)).material(Material::Polycarbonate), None));
     for s in [1.0f32, -1.0] {
         // (the funnel walls: belts running in toward the flex wheels, the right one reaching further
         // forward, so a CORAL coming in across has its right end caught first and dragged round)
@@ -704,7 +705,7 @@ pub fn build() -> Build {
         let yaw = (-dir.z).atan2(dir.x);
         let out = Vector::new(-dir.z, 0.0, dir.x) * if s > 0.0 { -1.0 } else { 1.0 };
         let out = if out.z * s < 0.0 { -out } else { out };
-        parts.push((Parent::Chassis, ColliderBuilder::cuboid(len / 2.0, 0.06, 0.006).position(Pose::from_parts(Vector::new(m.x, cy + 0.02, m.z), Rotation::from_rotation_y(yaw))), Some((if s > 0.0 { "funnel_r" } else { "funnel_l" }, Roller::belt(dir, 0.0, 2000.0).press(out)))));
+        parts.push((Parent::Chassis, ColliderBuilder::cuboid(len / 2.0, 0.06, 0.006).position(Pose::from_parts(Vector::new(m.x, cy + 0.02, m.z), Rotation::from_rotation_y(yaw))), Some((if s > 0.0 { "funnel_r" } else { "funnel_l" }, Roller::belt(dir, 0.0, 2000.0).press(out).tread(Material::Tpe(60))))));
         // (no walls between the flex wheels: they're the guide, and a wall's edge is something for a
         // crooked CORAL's end to catch on)
         // (the first pair bigger and softer, so a CORAL's end pushes in between them)
@@ -712,7 +713,7 @@ pub fn build() -> Build {
         // caught between them and pulled in by it, which straightens it)
         for (x, r, k, t) in [(0.02f32, 0.036f32, 4000.0f32, 0.015f32)] {
             let c = Vector::new(x, cy, s * (CORAL_OR - 0.003 + r));
-            parts.push((Parent::Chassis, ColliderBuilder::cylinder(0.045, r).translation(c), Some(("feed", roll(Vector::Y * s, c, r, k).press(Vector::Z * s).travel(t)))));
+            parts.push((Parent::Chassis, ColliderBuilder::cylinder(0.045, r).translation(c), Some(("feed", roll(Vector::Y * s, c, r, k).press(Vector::Z * s).travel(t).tread(Material::Tpe(45))))));
         }
     }
     // (clear lids over the indexer's sides, 3 cm over a CORAL lying in it: one turning round can't
@@ -721,11 +722,11 @@ pub fn build() -> Build {
     // from the station drops in)
     for s in [1.0f32, -1.0] {
         let (x0, x1) = (0.24, 0.36);
-        parts.push((Parent::Chassis, ColliderBuilder::cuboid((x1 - x0) / 2.0, 0.004, 0.05).translation(Vector::new((x0 + x1) / 2.0, TRAY + 2.0 * CORAL_OR + 0.03 + 0.004, s * 0.15)).friction(0.1), None));
+        parts.push((Parent::Chassis, ColliderBuilder::cuboid((x1 - x0) / 2.0, 0.004, 0.05).translation(Vector::new((x0 + x1) / 2.0, TRAY + 2.0 * CORAL_OR + 0.03 + 0.004, s * 0.15)).material(Material::Polycarbonate), None));
     }
     // (low walls on back to the claw's stop at the handoff, as its guides: thick, out from their faces)
     for s in [1.0f32, -1.0] {
-        parts.push((Parent::Chassis, ColliderBuilder::cuboid(0.07, 0.05, 0.012).translation(Vector::new(-0.07, TRAY + 0.05, s * 0.102)).friction(0.1), None));
+        parts.push((Parent::Chassis, ColliderBuilder::cuboid(0.07, 0.05, 0.012).translation(Vector::new(-0.07, TRAY + 0.05, s * 0.102)).material(Material::Polycarbonate), None));
     }
     // the elevator: its fixed uprights (stage 0, on the chassis), stage 1 and the carriage, at the
     // robot's right; nothing of them in a CORAL's way
@@ -745,7 +746,7 @@ pub fn build() -> Build {
         // (slotted), so a CORAL's end coming back climbs onto them, and squeeze it against the plate)
         for y in [ya + 0.045, yc - 0.045] {
             let c = Vector::new(0.392, y, 0.0);
-            parts.push((Parent::Link(3), cyl_z(0.045, 0.025, c), Some(("ee", roll(-Vector::Z, c, 0.025, 2500.0).press(Vector::X).travel(0.012)))));
+            parts.push((Parent::Link(3), cyl_z(0.045, 0.025, c), Some(("ee", roll(-Vector::Z, c, 0.025, 2500.0).press(Vector::X).travel(0.012).tread(Material::Tpe(45))))));
         }
         // (the far side: a plate. Modeled as a belt run with the wheels (a heuristic: wheels against a
         // plate grip a CORAL by friction the wheels' motor works against, which this gives without the
@@ -753,7 +754,7 @@ pub fn build() -> Build {
         // back by one coming in; bent away at the mouth)
         let px = hx - CORAL_OR + 0.003;
         let (y0, y1) = (ya - 0.006, yc);
-        let plate = Roller::belt(Vector::Y, 0.0, 8000.0).press(-Vector::X).travel(0.006).grip(1.0);
+        let plate = Roller::belt(Vector::Y, 0.0, 8000.0).press(-Vector::X).travel(0.006).tread(Material::Polycarbonate);
         parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.006, (y1 - y0) / 2.0, 0.05).translation(Vector::new(px - 0.006, (y0 + y1) / 2.0, 0.0)), Some(("ee", plate))));
         let fl = 0.6f32;
         parts.push((Parent::Link(3), ColliderBuilder::cuboid(0.006, 0.04, 0.05).position(Pose::from_parts(Vector::new(px - 0.006 - 0.04 * fl.sin(), y1 + 0.04 * fl.cos(), 0.0), Rotation::from_rotation_z(fl))), Some(("ee", plate))));
@@ -763,7 +764,7 @@ pub fn build() -> Build {
             let (ya, yb) = (ya - 0.006, yc - 0.05);
             // (thick, out from their faces: the robot spinning swings a CORAL hard against one, and a
             // thin one it would push through)
-            parts.push((Parent::Link(3), ColliderBuilder::round_cuboid(0.046, (yb - ya) / 2.0 - 0.004, 0.008, 0.0035).translation(Vector::new(hx + 0.01, (ya + yb) / 2.0, s * (CORAL_OR + GUIDE + 0.0075))).friction(0.15), None));
+            parts.push((Parent::Link(3), ColliderBuilder::round_cuboid(0.046, (yb - ya) / 2.0 - 0.004, 0.008, 0.0035).translation(Vector::new(hx + 0.01, (ya + yb) / 2.0, s * (CORAL_OR + GUIDE + 0.0075))).material(Material::Polycarbonate), None));
             // (the flare a wedge whose inner edge starts just inside the guide's face, so nothing
             // square faces a CORAL coming in)
             let zin = CORAL_OR + GUIDE - 0.004;
@@ -771,7 +772,7 @@ pub fn build() -> Build {
             for x in [hx + 0.01 - 0.046, hx + 0.01 + 0.046] {
                 for (y, z) in [(yb - 0.012, zin - 0.002), (yb + 0.05, zin + 0.035), (yb - 0.012, zin + 0.006), (yb + 0.05, zin + 0.043)] { wedge.push(Vector::new(x, y, s * z)); }
             }
-            parts.push((Parent::Link(3), ColliderBuilder::convex_hull(&wedge).unwrap().friction(0.15), None));
+            parts.push((Parent::Link(3), ColliderBuilder::convex_hull(&wedge).unwrap().material(Material::Polycarbonate), None));
         }
         // (the claw's floor on the wheels' side, along the CORAL's inner end: at the handoff it lies
         // under the tray's floor, through its slot, so a CORAL coming back rides the tray in over it;
@@ -783,7 +784,7 @@ pub fn build() -> Build {
             for z in [-0.055f32, 0.055] {
                 for (x, y) in [(t0, ya), (t0, yb - 0.035), (t0 + 0.009, yb), (t0 + 0.012, ya), (t0 + 0.012, yb)] { floor.push(Vector::new(x, y, z)); }
             }
-            parts.push((Parent::Link(3), ColliderBuilder::convex_hull(&floor).unwrap().friction(0.3), None));
+            parts.push((Parent::Link(3), ColliderBuilder::convex_hull(&floor).unwrap().material(Material::Polycarbonate), None));
         }
         // (the stop at its inner end, across the whole of its end: a corner of its end past the
         // stop's edge, it twists round the stop out of the claw)
@@ -795,27 +796,26 @@ pub fn build() -> Build {
         // bar between the plates. The ALGAE sits in the mouth, bulging out of it, squeezed across
         // between the wheels and the bar; the wheels running in roll it deeper in, against the bar)
         let along = claw(1.0, 0.0, 0.0);
-        let pf = 0.6f32;
         let turn = Rotation::from_rotation_z(SHAFT - std::f32::consts::FRAC_PI_2);
         // (the wheels: their tread gives toward the ALGAE's middle in its seat)
         let (wn, wz) = (WHEELS[1], WHEELS[2]);
         let press = (claw(0.0, wn - ALGAE_SEAT[1], 0.0) + Vector::new(0.0, 0.0, wz - ALGAE_Z)).normalize();
         for d in [WHEELS[0], WHEELS[0] + WHEEL_GAP] {
             let c = claw(d, wn, wz);
-            parts.push((Parent::Link(3), ColliderBuilder::cylinder(0.0127, ALGAE_WHEEL_R).position(Pose::from_parts(c, turn)), Some(("ee_algae", roll(-along, c, ALGAE_WHEEL_R, 3000.0).press(press).travel(0.02).motor(MotorKind::KRAKEN_X44, EE_ALGAE_RATIO, 1.0).limits(80.0, 60.0)))));
+            parts.push((Parent::Link(3), ColliderBuilder::cylinder(0.0127, ALGAE_WHEEL_R).position(Pose::from_parts(c, turn)), Some(("ee_algae", roll(-along, c, ALGAE_WHEEL_R, 3000.0).press(press).travel(0.02).tread(Material::Tpe(40)).motor(MotorKind::KRAKEN_X44, EE_ALGAE_RATIO, 1.0).limits(80.0, 60.0)))));
         }
         // (their shaft between them, a 1/2 in hex in a 1 1/8 in spacer tube: what the ALGAE rests on
         // between the wheels, which stand out of it into the ALGAE)
         // (turning with them: an ALGAE wrapped round it is driven by it too, its surface slower)
         let c = claw(WHEELS[0] + WHEEL_GAP / 2.0, wn, wz);
-        parts.push((Parent::Link(3), ColliderBuilder::cylinder(WHEEL_GAP / 2.0 - 0.0127, HUB_R).position(Pose::from_parts(c, turn)), Some(("ee_algae", roll(-along, c, HUB_R, 0.0).grip(1.0).motor(MotorKind::KRAKEN_X44, EE_ALGAE_RATIO, 1.0).limits(80.0, 60.0)))));
+        parts.push((Parent::Link(3), ColliderBuilder::cylinder(WHEEL_GAP / 2.0 - 0.0127, HUB_R).position(Pose::from_parts(c, turn)), Some(("ee_algae", roll(-along, c, HUB_R, 0.0).tread(Material::Aluminium).motor(MotorKind::KRAKEN_X44, EE_ALGAE_RATIO, 1.0).limits(80.0, 60.0)))));
         // (the bars across the plates' ends, along the claw: the far one the ALGAE's other side)
         for (i, (n, z)) in [BAR_FAR, BAR_NEAR].into_iter().enumerate() {
-            let cb = ColliderBuilder::round_cuboid(0.112, 0.0085, 0.0080, 0.003).position(Pose::from_parts(claw(WHEELS[0] + WHEEL_GAP / 2.0, n, z), turn * Rotation::from_rotation_z(std::f32::consts::FRAC_PI_2))).friction(pf);
+            let cb = ColliderBuilder::round_cuboid(0.112, 0.0085, 0.0080, 0.003).position(Pose::from_parts(claw(WHEELS[0] + WHEEL_GAP / 2.0, n, z), turn * Rotation::from_rotation_z(std::f32::consts::FRAC_PI_2))).material(Material::Aluminium);
             if i == 0 {
                 let c = claw(WHEELS[0] + WHEEL_GAP / 2.0, n, z);
                 let pr = (claw(0.0, n - ALGAE_SEAT[1], 0.0) + Vector::new(0.0, 0.0, z - ALGAE_Z)).normalize();
-                parts.push((Parent::Link(3), cb, Some(("ee_bar", roll(-along, c, 0.0115, BAR_K).press(pr).travel(BAR_GIVE).grip(pf)))));
+                parts.push((Parent::Link(3), cb, Some(("ee_bar", roll(-along, c, 0.0115, BAR_K).press(pr).travel(BAR_GIVE).tread(Material::Aluminium)))));
             } else { parts.push((Parent::Link(3), cb, None)); }
         }
         // (the mouth's back, between the plates: the end effector's side plate, up to the near bar.
@@ -826,14 +826,14 @@ pub fn build() -> Build {
         // Short of the claw's CORAL (d past 0.3))
         {
             let (d0, d1, n0, n1, z0, z1) = (0.0f32, 0.24f32, -0.04f32, 0.10f32, -0.12f32, 0.05f32);
-            parts.push((Parent::Link(3), ColliderBuilder::cuboid((n1 - n0) / 2.0, (d1 - d0) / 2.0, (z1 - z0) / 2.0).position(Pose::from_parts(claw((d0 + d1) / 2.0, (n0 + n1) / 2.0, (z0 + z1) / 2.0), turn)).friction(pf), None));
+            parts.push((Parent::Link(3), ColliderBuilder::cuboid((n1 - n0) / 2.0, (d1 - d0) / 2.0, (z1 - z0) / 2.0).position(Pose::from_parts(claw((d0 + d1) / 2.0, (n0 + n1) / 2.0, (z0 + z1) / 2.0), turn)).material(Material::Aluminium), None));
         }
         // (the plates, either side of the ALGAE, outboard of the wheels: each a C, its bottom arm out
         // round the wheels' shaft, its back, its top arm out to the far bar; the ALGAE's sides meet
         // the arms' tips)
         for d in [WHEELS[0] - 0.025, WHEELS[0] + WHEEL_GAP + 0.025] {
             for (n0, n1, z0, z1) in PLATE {
-                parts.push((Parent::Link(3), ColliderBuilder::round_cuboid(0.001, (n1 - n0) / 2.0 - 0.006, (z1 - z0) / 2.0 - 0.006, 0.006).position(Pose::from_parts(claw(d, (n0 + n1) / 2.0, (z0 + z1) / 2.0), turn * Rotation::from_rotation_z(std::f32::consts::FRAC_PI_2))).friction(pf), None));
+                parts.push((Parent::Link(3), ColliderBuilder::round_cuboid(0.001, (n1 - n0) / 2.0 - 0.006, (z1 - z0) / 2.0 - 0.006, 0.006).position(Pose::from_parts(claw(d, (n0 + n1) / 2.0, (z0 + z1) / 2.0), turn * Rotation::from_rotation_z(std::f32::consts::FRAC_PI_2))).material(Material::Polycarbonate), None));
             }
         }
     }
@@ -844,10 +844,10 @@ pub fn build() -> Build {
         let c = Vector::new(-ALGAE_ARM, 0.0, 0.0);
         // (its arms give, up, as their position loop lets them: pinching an ALGAE against the bumper it
         // swings up a little rather than squeeze it out)
-        parts.push((Parent::Link(4), cyl_z(0.29, ALGAE_ROLLER_R, c), Some(("algae", roll(Vector::Z, c, ALGAE_ROLLER_R, 1500.0).press(Vector::Y).travel(0.06).motor(MotorKind::KRAKEN_X44, ROLLERS_RATIO, 1.0).limits(80.0, 40.0)))));
+        parts.push((Parent::Link(4), cyl_z(0.29, ALGAE_ROLLER_R, c), Some(("algae", roll(Vector::Z, c, ALGAE_ROLLER_R, 1500.0).press(Vector::Y).travel(0.06).tread(Material::Tpe(60)).motor(MotorKind::KRAKEN_X44, ROLLERS_RATIO, 1.0).limits(80.0, 40.0)))));
         // (and on its pivot, across the robot, a row of 1.5 in rollers turning free: what an ALGAE fed
         // into the end effector rests on, over the bumper)
-        parts.push((Parent::Link(4), cyl_z(0.33, 0.0185, Vector::ZERO).friction(0.05), None));
+        parts.push((Parent::Link(4), cyl_z(0.33, 0.0185, Vector::ZERO).material(Material::Idler), None));
     }
     let zones = vec![
         // (held: only once it's in against the stop, square between the guides. One a little short of

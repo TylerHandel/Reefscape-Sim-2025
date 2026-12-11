@@ -5,6 +5,7 @@
 pub mod algae;
 pub mod drive;
 pub mod field;
+pub mod materials;
 pub mod pieces;
 pub mod robot;
 pub mod robots;

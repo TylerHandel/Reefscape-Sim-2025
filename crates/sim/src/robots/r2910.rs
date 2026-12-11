@@ -38,6 +38,7 @@ use crate::drive::DriveCfg;
 use crate::field::IN;
 use crate::pieces::{Kind, CORAL_OR};
 use crate::robot::{At, Brain, Build, Driver, Hold, Io, Joint, JointKind, Parent, Side, Sides, Zone};
+use crate::materials::{Material, WithMaterial};
 use crate::rollers::{MotorKind, Roller};
 
 /// the arm's pivot (robot frame: x forward, y up), the arm's length retracted (pivot to wrist), the
@@ -563,7 +564,7 @@ pub fn build() -> Build {
         parts.push((Parent::Link(2), ColliderBuilder::cuboid(0.0045, 0.0405, 0.005).translation(Vector::new(0.0695, -0.1105, s * 0.07)), None));
         let (a, b) = (Vector::new(0.072, -0.154, s * 0.066), Vector::new(0.152, -0.154, s * 0.099));
         let ab = b - a;
-        parts.push((Parent::Link(2), ColliderBuilder::cuboid(ab.length() / 2.0, 0.003, 0.007).position(Pose::from_parts((a + b) / 2.0, Rotation::from_rotation_y(-ab.z.atan2(ab.x)))).friction(0.1), None));
+        parts.push((Parent::Link(2), ColliderBuilder::cuboid(ab.length() / 2.0, 0.003, 0.007).position(Pose::from_parts((a + b) / 2.0, Rotation::from_rotation_y(-ab.z.atan2(ab.x)))).material(Material::Aluminium), None));
         parts.push((Parent::Link(2), ColliderBuilder::cuboid(0.03, 0.003, 0.004).translation(Vector::new(0.13, -0.154, s * 0.148)), None));
         let gusset: Vec<Vector> = [(0.104f32, -0.051f32), (0.104, -0.066), (0.127, -0.070), (0.259, -0.075), (0.276, -0.06), (0.301, 0.125), (0.289, 0.146), (0.262, 0.144)]
             .iter().flat_map(|&(x, y)| [Vector::new(x, y, s * 0.152), Vector::new(x, y, s * 0.16)]).collect();
@@ -576,32 +577,28 @@ pub fn build() -> Build {
     for y in VW_Y {
         for s in [1.0f32, -1.0] {
             let c = Vector::new(VW_X, y, s * VW_Z);
-            parts.push((Parent::Link(2), ColliderBuilder::cylinder(VW_HALF, VW_R).translation(c), Some((if s > 0.0 { "right" } else { "left" }, Roller::about(Vector::Y * s, c, VW_R, give, 2500.0).press(Vector::Z * s)))));
+            parts.push((Parent::Link(2), ColliderBuilder::cylinder(VW_HALF, VW_R).translation(c), Some((if s > 0.0 { "right" } else { "left" }, Roller::about(Vector::Y * s, c, VW_R, give, 2500.0).press(Vector::Z * s).tread(Material::Tpe(45))))));
         }
     }
     // the horizontal wheels over the mouth (axis -z: positive pulls a CORAL under them in, toward
     // -x), and the upper compliant roller over them, on the same motor (TOP_MOTOR: an ALGAE in the
-    // mouth against both, each pulls it in). Their treads' grip on a piece is set over the default:
-    // both rollers are just behind the ball, its lines to them 15 and 32 degrees off the way they
-    // pull it, so with it just touching them their friction pulls it in only past mu ~2.35
-    // (cot of those angles); the skin wrapping them (sim::algae's wrap) doesn't change that, its
-    // pieces' radial pulls cancelling either side. Pressed in deeper (the REEF, the carpet) the
-    // angles open and it's pulled in until the motor stalls under it, as theirs does. So their
-    // grip on the ball is 2.4, just past that (2.0 was enough only while the ball's friction was
-    // taken along its slip, sim::algae, which let a roller pull it harder than mu F round itself).
-    // (The horizontal wheels, which a CORAL passes under too, grip it, harder PVC, with the
-    // default 1.4, which takes one off the carpet more surely (109 of 120 intakes over five solver
-    // settings, 96 at 2.0); the upper roller, 2.0, as it was. The ball with GRIP: grip_algae.)
+    // mouth against both, each pulls it in). Their treads are 45A compliant wheels (their CAD's 4 in
+    // flex wheels are 45A; the 2 in wheels' durometer isn't named): their friction is the table's
+    // (sim::materials): 1.2 on the CORAL's PVC, 2.4 on the ALGAE's rubber. Both rollers are just
+    // behind a ball in the mouth, its lines to them 15 and 32 degrees off the way they pull it, so
+    // with it just touching them their friction pulls it in only past mu ~2.35 (cot of those
+    // angles); the skin wrapping them (sim::algae's wrap) doesn't change that, its pieces' radial
+    // pulls cancelling either side. Pressed in deeper (the REEF, the carpet) the angles open and it's
+    // pulled in until the motor stalls under it, as theirs does.
     // The upper roller rides on the link, not on a sprung slide as the horizontal wheels do: its
     // tread is far stiffer than the ball, and on a light sprung body the ball's rigid core, pulled
     // in by the stalled rollers, pushed it to the end of its travel and then passed round it, the
     // ball's middle at the roller, rattling until it rolled out over the top)
-    const GRIP: f32 = 2.4;
     {
         let c = Vector::new(HW[0], HW[1], 0.0);
-        parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.149, HW[2]).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("top", Roller::about(-Vector::Z, c, HW[2], give, k).press(Vector::Y).grip_algae(GRIP).motor(TOP_MOTOR, HW_RATIO, 1.0).limits(TOP_STATOR, TOP_SUPPLY)))));
+        parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.149, HW[2]).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("top", Roller::about(-Vector::Z, c, HW[2], give, k).press(Vector::Y).tread(Material::Tpe(45)).motor(TOP_MOTOR, HW_RATIO, 1.0).limits(TOP_STATOR, TOP_SUPPLY)))));
         let c = Vector::new(UR[0], UR[1], 0.0);
-        parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.149, UR[2]).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("top", Roller::about(-Vector::Z, c, UR[2], 0.0, 0.0).grip(2.0).grip_algae(GRIP).motor(TOP_MOTOR, UR_RATIO, 1.0).limits(TOP_STATOR, TOP_SUPPLY)))));
+        parts.push((Parent::Link(2), ColliderBuilder::cylinder(0.149, UR[2]).position(Pose::from_parts(c, Rotation::from_rotation_x(std::f32::consts::FRAC_PI_2))), Some(("top", Roller::about(-Vector::Z, c, UR[2], 0.0, 0.0).tread(Material::Tpe(45)).motor(TOP_MOTOR, UR_RATIO, 1.0).limits(TOP_STATOR, TOP_SUPPLY)))));
     }
     // their four CANranges, over the channel looking down into it (a CORAL under one, it sees it): the
     // back one and the front one along its middle, and two either side of the front one (both see a

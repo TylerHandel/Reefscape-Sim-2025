@@ -7,6 +7,7 @@
 
 use rapier3d::prelude::*;
 use rapier3d::math::{Pose, Rotation, Vector};
+use crate::materials::{Material, WithMaterial};
 
 pub const IN: f32 = 0.0254;
 /// the field, inside its walls (m)
@@ -186,6 +187,9 @@ fn bx(c: Vector, h: Vector, rot: Rotation, groups: Group) -> ColliderBuilder {
         .position(Pose::from_parts(c, rot))
         .friction(0.6)
         .restitution(0.2)
+        // (polycarbonate panels on an aluminium frame, as the field's walls and guards are: what a
+        // piece meets of it; the rest say otherwise)
+        .material(Material::Polycarbonate)
         .collision_groups(InteractionGroups::new(groups, Group::ALL - group::BORE, InteractionTestMode::And))
 }
 
@@ -200,7 +204,7 @@ impl Field {
         let none = Rotation::IDENTITY;
         // the carpet: a thick slab under the floor
         // (low-pile carpet: PVC slides on it, rubber grips: the pieces' own frictions average in)
-        add(bx(Vector::new(0.0, -0.1, 0.0), Vector::new(30.0, 0.1, 20.0), none, group::FIELD).friction(0.6), physics);
+        add(bx(Vector::new(0.0, -0.1, 0.0), Vector::new(30.0, 0.1, 20.0), none, group::FIELD).friction(0.6).material(Material::Carpet), physics);
         // the guardrails along the sides (with the PROCESSORS' openings), the ALLIANCE WALLS at the ends
         for s in [-1.0f32, 1.0] {
             let z = s * (HW + 0.03);
@@ -262,7 +266,7 @@ impl Field {
             let base = mid + Vector::Y * b;
             let floor_mid = base + dir * (station::CHUTE_LEN / 2.0) - (Vector::Y * c.cos() + out * c.sin()) * 0.01;
             let tilt = Rotation::from_axis_angle(along, -c);
-            add(bx(floor_mid, Vector::new(station::CHUTE_LEN / 2.0, 0.01, station::OPEN_W / 2.0), tilt * rot, group::FIELD).friction(0.25), physics);
+            add(bx(floor_mid, Vector::new(station::CHUTE_LEN / 2.0, 0.01, station::OPEN_W / 2.0), tilt * rot, group::FIELD).friction(0.25).material(Material::Polycarbonate), physics);
             let roof_len = station::CHUTE_LEN - roof_s;
             let roof_mid = base + dir * (roof_s + roof_len / 2.0) + (Vector::Y * c.cos() + out * c.sin()) * (roof_gap + 0.01);
             add(bx(roof_mid, Vector::new(roof_len / 2.0, 0.01, station::OPEN_W / 2.0), tilt * rot, group::FIELD), physics);
@@ -288,10 +292,10 @@ impl Field {
         // the middle, the NETS and the CAGES
         let bxc = barge::FX - HL;
         for s in [-1.0f32, 1.0] {
-            add(bx(Vector::new(bxc + s * (barge::DEPTH / 2.0 - 0.05), (barge::TRUSS_LOW + 0.3) / 2.0 + 0.85, 0.0), Vector::new(0.05, 0.15, HW + 0.4), none, group::FIELD), physics);
+            add(bx(Vector::new(bxc + s * (barge::DEPTH / 2.0 - 0.05), (barge::TRUSS_LOW + 0.3) / 2.0 + 0.85, 0.0), Vector::new(0.05, 0.15, HW + 0.4), none, group::FIELD).material(Material::Aluminium), physics);
         }
-        add(bx(Vector::new(bxc, (barge::TRUSS_LOW + barge::TOP) / 2.0, 0.0), Vector::new(barge::DEPTH / 2.0, (barge::TOP - barge::TRUSS_LOW) / 2.0, 0.06), none, group::FIELD), physics);
-        add(bx(Vector::new(bxc, barge::TRUSS_LOW / 2.0, 0.0), Vector::new(0.08, barge::TRUSS_LOW / 2.0, 0.08), none, group::FIELD), physics);
+        add(bx(Vector::new(bxc, (barge::TRUSS_LOW + barge::TOP) / 2.0, 0.0), Vector::new(barge::DEPTH / 2.0, (barge::TOP - barge::TRUSS_LOW) / 2.0, 0.06), none, group::FIELD).material(Material::Aluminium), physics);
+        add(bx(Vector::new(bxc, barge::TRUSS_LOW / 2.0, 0.0), Vector::new(0.08, barge::TRUSS_LOW / 2.0, 0.08), none, group::FIELD).material(Material::Aluminium), physics);
         let truss_y = barge::TRUSS_LOW + 0.15;
         add(bx(Vector::new(bxc, truss_y, 0.0), Vector::new(barge::DEPTH / 2.0, 0.15, HW + 0.4), none, group::FIELD), physics);
         // (each alliance's half: blue's opposite its PROCESSOR, at -z; its NET over it)
@@ -311,7 +315,7 @@ impl Field {
             for side in [-1.0f32, 1.0] {
                 let m = net_mid + Vector::new(side * half / 2.0, rise / 2.0, 0.0);
                 let r = Rotation::from_rotation_z(side * ang);
-                add(ColliderBuilder::cuboid(half.hypot(rise) / 2.0, 0.01, barge::NET_LEN / 2.0).position(Pose::from_parts(m, r)).friction(0.9).restitution(0.05)
+                add(ColliderBuilder::cuboid(half.hypot(rise) / 2.0, 0.01, barge::NET_LEN / 2.0).position(Pose::from_parts(m, r)).friction(0.9).restitution(0.05).material(Material::Net)
                     .collision_groups(InteractionGroups::new(group::FIELD, Group::ALL - group::BORE, InteractionTestMode::And)), physics);
             }
             for e in [-1.0f32, 1.0] {
@@ -326,11 +330,11 @@ impl Field {
                 let body = physics.insert_body(RigidBodyBuilder::dynamic().translation(mid).angular_damping(2.0).linear_damping(0.5).can_sleep(true));
                 let hw = barge::CAGE_W / 2.0 - 0.017;
                 for (dx, dz) in [(-1.0f32, -1.0f32), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
-                    physics.insert_collider(ColliderBuilder::capsule_y(barge::CAGE_H / 2.0 - 0.017, 0.0167).translation(Vector::new(dx * hw, 0.0, dz * hw)).density(7800.0 * 0.15)
+                    physics.insert_collider(ColliderBuilder::capsule_y(barge::CAGE_H / 2.0 - 0.017, 0.0167).translation(Vector::new(dx * hw, 0.0, dz * hw)).density(7800.0 * 0.15).material(Material::Steel)
                         .collision_groups(InteractionGroups::new(group::CAGE, Group::ALL - group::BORE, InteractionTestMode::And)), Some(body));
                 }
                 for dy in [-1.0f32, 1.0] {
-                    physics.insert_collider(ColliderBuilder::cuboid(barge::CAGE_W / 2.0, 0.005, barge::CAGE_W / 2.0).translation(Vector::Y * (dy * barge::CAGE_H / 2.0)).density(7800.0)
+                    physics.insert_collider(ColliderBuilder::cuboid(barge::CAGE_W / 2.0, 0.005, barge::CAGE_W / 2.0).translation(Vector::Y * (dy * barge::CAGE_H / 2.0)).density(7800.0).material(Material::Steel)
                         .collision_groups(InteractionGroups::new(group::CAGE, Group::ALL - group::BORE, InteractionTestMode::And)), Some(body));
                 }
                 // (hung from the truss by its chain: a spherical joint at the chain's top, the chain a
@@ -398,8 +402,8 @@ fn build_reef(physics: &mut PhysicsWorld, fixed: RigidBodyHandle, c: Vector, fac
     };
     // the base under the troughs (over it the REEF is open: its ALGAE rest on a face's pipes and
     // BRANCHES, nothing behind them)
-    physics.insert_collider(hex(reef::APOTHEM - reef::TROUGH_DEPTH, 0.0, reef::TROUGH_EDGE + 0.05).collision_groups(fieldg).friction(0.5), Some(fixed));
-    physics.insert_collider(hex(reef::APOTHEM, 0.0, reef::BASE_TOP).collision_groups(fieldg).friction(0.5), Some(fixed));
+    physics.insert_collider(hex(reef::APOTHEM - reef::TROUGH_DEPTH, 0.0, reef::TROUGH_EDGE + 0.05).collision_groups(fieldg).friction(0.5).material(Material::Polycarbonate), Some(fixed));
+    physics.insert_collider(hex(reef::APOTHEM, 0.0, reef::BASE_TOP).collision_groups(fieldg).friction(0.5).material(Material::Polycarbonate), Some(fixed));
     for f in faces {
         let out = f.out;
         let along = Vector::new(-out.z, 0.0, out.x);
@@ -410,12 +414,12 @@ fn build_reef(physics: &mut PhysicsWorld, fixed: RigidBodyHandle, c: Vector, fac
         let fm = f.mid - out * (reef::TROUGH_DEPTH / 2.0) + Vector::Y * (reef::TROUGH_EDGE - 0.08);
         let face_w = 2.0 * reef::APOTHEM * std::f32::consts::FRAC_PI_6.tan();
         let rot = Rotation::from_rotation_y(yaw);
-        physics.insert_collider(ColliderBuilder::cuboid(fl / 2.0, 0.01, face_w / 2.0 - 0.02).position(Pose::from_parts(fm, rot * Rotation::from_rotation_z(-tilt))).friction(0.5).restitution(0.05).collision_groups(troughg), Some(fixed));
-        physics.insert_collider(ColliderBuilder::cuboid(0.01, 0.04, face_w / 2.0 - 0.02).position(Pose::from_parts(f.mid - out * 0.01 + Vector::Y * (reef::TROUGH_EDGE - 0.04), rot)).friction(0.5).collision_groups(troughg), Some(fixed));
+        physics.insert_collider(ColliderBuilder::cuboid(fl / 2.0, 0.01, face_w / 2.0 - 0.02).position(Pose::from_parts(fm, rot * Rotation::from_rotation_z(-tilt))).friction(0.5).restitution(0.05).material(Material::Polycarbonate).collision_groups(troughg), Some(fixed));
+        physics.insert_collider(ColliderBuilder::cuboid(0.01, 0.04, face_w / 2.0 - 0.02).position(Pose::from_parts(f.mid - out * 0.01 + Vector::Y * (reef::TROUGH_EDGE - 0.04), rot)).friction(0.5).material(Material::Polycarbonate).collision_groups(troughg), Some(fixed));
         let _ = along;
     }
     // the pipes and BRANCHES (steel; a CORAL slides on them)
-    let pipe = |a: Vector, b: Vector| ColliderBuilder::capsule_from_endpoints(a, b, reef::PIPE_R).friction(0.35).restitution(0.05).collision_groups(reefg);
+    let pipe = |a: Vector, b: Vector| ColliderBuilder::capsule_from_endpoints(a, b, reef::PIPE_R).friction(0.35).restitution(0.05).material(Material::Steel).collision_groups(reefg);
     for f in 0..6 {
         for side in 0..2 {
             let bs: Vec<&Branch> = branches.iter().filter(|b| b.face == f && b.side == side).collect();
