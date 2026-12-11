@@ -68,10 +68,17 @@ const TRAY: f32 = 0.153;
 /// height carrying a CORAL over the tray clear of them, the intake folded all the way
 const FOLD: f32 = 0.6;
 const CARRY: f32 = 0.25;
-/// how far scoring lets a CORAL down onto L2's and L3's slanted tips before letting go (further, its
-/// wall meets the BRANCH below the tip and twists it on the cup), and onto L4's post
+/// how far scoring lets a CORAL down onto L2's slanted tip before letting go (further, its wall
+/// meets the BRANCH below the tip and twists it on the cup), and onto L4's post
 const PLACE: f32 = 0.015;
 const PLACE_L4: f32 = 0.07;
+/// L3: how far past level the wand swings (deg: the CORAL leans back that far from upright; at 27
+/// its lower end reaches as far as it does upright), how far over the tip its lower end's middle
+/// comes in (its rim on the robot's side, the lower one leaning, clear of the tip), and how far
+/// it's let down from there before it's let go (the tip inside its mouth)
+const L3_LEAN: f32 = 27.0;
+const L3_OVER: f32 = 0.04;
+const PLACE_L3: f32 = 0.05;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Pose1690 { Stow, Intake, Station, Grab, Level(u8), AlgaeReef(bool), AlgaeGround, AlgaeHold, Net, Processor }
@@ -93,15 +100,21 @@ fn debounce(now: bool, was: bool, t: &mut f32, dt: f32) -> bool {
 
 /// The wand's angle and the elevator's height (from the CAD's) for a level: the wand swung forward
 /// level, the CORAL standing on the cup's face, its bottom just above the BRANCH's tip (L4's post's
-/// top; L2's and L3's slanted tips, the next BRANCH up only just clear of its top). L1: the elevator
-/// all the way down, the wand short of level, the CORAL's top leaning toward the REEF, over the
-/// trough (it falls in, top first, onto the trough's floor)
+/// top; L2's slanted tip, the next BRANCH up only just clear of its top). L3: the wand swung on
+/// past level (L3_LEAN), the CORAL leaning back from the REEF toward the BRANCH's own slant, its
+/// lower end over the tip: let go, it slides down its own length onto the BRANCH. (Stood upright
+/// over L3's tip, as over L2's, one in four stayed standing on the tip against L4's post behind
+/// it; L2 has nothing behind to lean on, and its tip is too low for the wand to lean one there.)
+/// L1: the elevator all the way down, the wand short of level, the CORAL's top leaning toward the
+/// REEF, over the trough (it falls in, top first, onto the trough's floor)
 fn level_aim(l: u8) -> (f32, f32) {
     if l == 1 { return (80.0f32.to_radians(), -DOWN); }
-    let q = std::f32::consts::FRAC_PI_2;
-    let top = match l { 4 => reef::L4_TOP + 0.03, 3 => reef::L3_TIP + 0.012, _ => reef::L2_TIP + 0.02 };
-    // (the CORAL's middle level with the pivot: its bottom half a CORAL's length below it)
-    (q, (top + 0.15 - PIVOT[1]).clamp(-DOWN, 2.0 * STAGE - DOWN))
+    let lean = if l == 3 { L3_LEAN.to_radians() } else { 0.0 };
+    let top = match l { 4 => reef::L4_TOP + 0.03, 3 => reef::L3_TIP + L3_OVER, _ => reef::L2_TIP + 0.02 };
+    // (the CORAL's lower end's middle at `top`: half its length below the pivot with the wand
+    // level; leaning, the cup is up above the pivot and the end's that much higher)
+    let end = (WAND + CORAL_OR) * lean.sin() - CORAL_LEN_HALF * lean.cos();
+    (std::f32::consts::FRAC_PI_2 + lean, (top - end - PIVOT[1]).clamp(-DOWN, 2.0 * STAGE - DOWN))
 }
 
 impl Orbit {
@@ -339,7 +352,7 @@ impl Brain for Orbit {
         let down = now < CARRY + 0.05 && io.q("wand").abs() < 0.3;
         let fast = c.vx.hypot(c.vz) > 1.5 || c.omega.abs() > 2.0;
         let (h, q) = if self.coral && down && fast && matches!(self.pose, Pose1690::Level(_)) { (CARRY, 0.0) } else { (h, q) };
-        let place = if matches!(self.pose, Pose1690::Level(2 | 3)) { PLACE } else { PLACE_L4 };
+        let place = match self.pose { Pose1690::Level(2) => PLACE, Pose1690::Level(3) => PLACE_L3, _ => PLACE_L4 };
         let h = if self.lower > 0.0 || self.release > 0.0 { h - place } else { h };
         // (one held over the tray is carried high enough to clear the folded intake's squish wheels,
         // which lean in over the tray's front; until it's up past them, the intake waits part way)
@@ -423,7 +436,7 @@ pub fn build() -> Build {
         // as an 80 A stator limit (an estimate) lifts the stages, carriage and wand: some 12 m/s/s)
         Joint::new("stage", JointKind::Slide(Vector::Y), Parent::Chassis, Pose::from_parts(Vector::new(PIVOT[0], 0.0, 0.0), Rotation::IDENTITY), 0.0, STAGE, ELEV_V, ELEV_A, 0.0),
         Joint::new("carriage", JointKind::Slide(Vector::Y), Parent::Link(1), Pose::IDENTITY, -DEEP, STAGE, ELEV_V, ELEV_A, 0.0),
-        Joint::new("wand", JointKind::Turn(Vector::Z), Parent::Link(2), Pose::from_parts(Vector::new(0.0, PIVOT[1], 0.0), Rotation::IDENTITY), -1.7, std::f32::consts::TAU - 0.3, 8.0, 50.0, 0.0),
+        Joint::new("wand", JointKind::Turn(Vector::Z), Parent::Link(2), Pose::from_parts(Vector::new(0.0, PIVOT[1], 0.0), Rotation::IDENTITY), -2.2, std::f32::consts::TAU - 0.3, 8.0, 50.0, 0.0),
     ];
     let mut parts: Vec<(Parent, ColliderBuilder, Option<(&'static str, Roller)>)> = Vec::new();
     let roll = |axis: Vector, c: Vector, r: f32, k: f32| Roller::about(axis, c, r, 0.0, k);
