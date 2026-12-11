@@ -279,7 +279,7 @@ const HOLD_STOP: f32 = 3000.0;
 const HOLD_OUT: f32 = 0.5;
 /// how much of the wheels' grip a squeezed piece pushes back out with at its seat
 const HOLD_SPRING: f32 = 0.9;
-/// how fast wheels must be rolling a piece in to count as running in (m/s)
+/// how fast wheels must be set to roll a piece in to count as run in (m/s)
 const HOLD_RUNNING: f32 = 0.3;
 
 /// Where a piece is taken or put, as `Brain::sides` is asked about: the REEF (a CORAL scored on it,
@@ -642,10 +642,26 @@ impl Robot {
         self.speeds.iter().find(|(g, _)| *g == group).map(|(_, s)| *s).unwrap_or(0.0)
     }
 
+    /// A roller group's surface speed as its code has set it (m/s): what its motor would turn it at
+    /// unloaded at the volts it's given, or its set speed. Whether wheels are being run in or out,
+    /// whatever a piece jammed against them has slowed them to
+    fn driven(&self, group: &str) -> f32 {
+        if let Some(m) = self.motors.iter().find(|m| m.group == group) { let (_, ratio, r) = m.members[0]; return m.free_at(m.volts) / ratio * r; }
+        self.speeds.iter().find(|(g, _)| *g == group).map(|(_, s)| *s).unwrap_or(0.0)
+    }
+
     /// The wheels of a hold that are on a piece whose middle is `s` along it from its seat: within
-    /// their reach, which for those rolling it in now is a little further out (`Driver::take`)
+    /// their reach, which for those run in now is a little further out (`Driver::take`)
     fn on(&self, h: &Hold, s: f32) -> Vec<Driver> {
-        h.drive.iter().filter(|d| s >= d.from && s <= d.to + if d.take > 0.0 && d.way * d.ratio * self.surface(d.group) < -HOLD_RUNNING { d.take } else { 0.0 }).copied().collect()
+        h.drive.iter().filter(|d| s >= d.from && s <= d.to + if d.take > 0.0 && d.way * d.ratio * self.driven(d.group) < -HOLD_RUNNING { d.take } else { 0.0 }).copied().collect()
+    }
+
+    /// How fast a hold's wheels are set to roll a piece `s` along it out of the gripper (m/s;
+    /// negative: in), as `hold_out` is how fast they are rolling it
+    fn hold_driven(&self, h: &Hold, s: f32) -> f32 {
+        let (mut v, mut n) = (0.0f32, 0.0f32);
+        for d in self.on(h, s) { v += d.share * d.way * d.ratio * self.driven(d.group); n += d.share; }
+        if n > 0.0 { h.gain * v / n } else { 0.0 }
     }
 
     /// How fast a hold's wheels are rolling a piece `s` along it out of the gripper now (m/s;
@@ -809,11 +825,11 @@ impl Robot {
                     eprintln!("  hold {hi} sees one: s {:.3} off {:.3} ({:.3},{:.3},{:.3}) lying {:.2} out {:.2} touching {:?}", s, off.length(), off.x, off.y, off.z, lying, self.hold_out(h, s), h.touch.iter().map(|set| set.iter().map(|grp| self.rollers.iter().filter(|r| r.group == *grp).any(|r| touching(p.body, r.collider))).collect::<Vec<_>>()).collect::<Vec<_>>());
                 }
                 // (where some of its wheels reach it, and those not putting one out)
-                if self.on(h, s).is_empty() || self.hold_out(h, s) > 0.05 || off.length() > h.accept[0] { return false }
+                if self.on(h, s).is_empty() || self.hold_driven(h, s) > 0.05 || off.length() > h.accept[0] { return false }
                 // (a CORAL lined up; or lying any way, where the wheels turn one and are running in,
                 // or carry one as it comes)
                 let lined = h.free || lying.abs() >= h.accept[1].cos();
-                if h.kind == Kind::Coral && !lined && !(h.turn > 0.0 && self.hold_out(h, s) < -HOLD_RUNNING) { return false }
+                if h.kind == Kind::Coral && !lined && !(h.turn > 0.0 && self.hold_driven(h, s) < -HOLD_RUNNING) { return false }
                 h.touch.is_empty() || h.touch.iter().any(|set| set.iter().all(|grp| self.rollers.iter().filter(|r| r.group == *grp).any(|r| touching(p.body, r.collider))))
             }).map(|p| p.body);
             let Some(piece) = found else { continue };

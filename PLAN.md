@@ -39,10 +39,10 @@ README says how to use it. `crates/sim/bench/baseline.tsv` is the last saved tab
 | the 20 tasks measured before | before | after |
 | --- | --- | --- |
 | 2910 | 257 of 400 (64%) | 400 of 400 |
-| 5940 | 333 of 400 (83%) | 385 of 400 (96%) |
+| 5940 | 333 of 400 (83%) | 394 of 400 (98%) |
 | 1678 | 249 of 400 (62%) | 394 of 400 (98%) |
 | 1690 | 374 of 400 (94%) | 399 of 400 |
-| all four | 1,213 of 1,600 (76%) | 1,578 of 1,600 (99%) |
+| all four | 1,213 of 1,600 (76%) | 1,587 of 1,600 (99%) |
 
 | 2910, of 20 | before | after |
 | --- | --- | --- |
@@ -61,8 +61,8 @@ Over 60 starts a task, most of them not the ones it was worked on with, 2910 pas
 | REEF ALGAE, high / low | 15 / 14 | 20 / 20 |
 | ALGAE off the carpet into the NET / the PROCESSOR | 6 / 5 | 20 / 20 |
 | low REEF ALGAE into the NET | 12 | 20 |
-| CORAL off the carpet, driven at gently | 17 | 17 |
-| CORAL from the station | 15 | 16 |
+| CORAL off the carpet, driven at gently | 17 | 18 |
+| CORAL from the station | 15 | 20 |
 
 | 1678, of 20 | before | after |
 | --- | --- | --- |
@@ -108,14 +108,17 @@ What was built, where it differs from section 2:
   joint; what failed was upstream: a CORAL fed back fast went over the low stop and out of the
   back of the robot, or sat jammed across the tray and was thrown out of the side. The indexer's
   wheels now have one that's come onto the tray: it's turned end first, centered, fed back and
-  stopped at the stop, and given up to the cup when the cup takes it (`Hold::gives`).
+  stopped at the stop, and given up to the cup when the cup takes it (`Hold::gives`). 5940's
+  indexer has the same, giving the CORAL up to its end effector's wheels: that took its station
+  pickup from 16 to 20 of 20.
 - Two test rows were added (REEF ALGAE taken turned round), so each robot now has 22 tasks.
 
-What's left is mostly 5940's ground intake and indexer, which are still contact alone: a CORAL
-that comes in end-on stalls on the front rollers when driven at gently, and one from the station
-misses 4 times in 20. A first try at carrying it up the intake in a straight line made end-on
-ones worse (they pitch up and jam): it needs the rollers' real path, a line with a bend in it.
-An indexer hold like 1690's is the next thing to try there.
+What's left, of 1,760 runs: 13 misses. 5940's ground intake, still contact alone, stalls an
+end-on CORAL on its front rollers when it's driven at gently (2 of 20: it gets it, but late); a
+first try at carrying it up the intake in a straight line made that worse (they pitch up and jam):
+it needs the rollers' real path, a line with a bend in it. L1 from the end effector misses 2 or 3
+in 20 on 5940 and 1678, where the real robots score L1 another way (step 3). The rest are single
+misses.
 
 ## 1. Where it stands
 

@@ -146,6 +146,15 @@ const ALGAE_SEAT: f32 = 0.225;
 const ALGAE_REACH: f32 = 0.10;
 /// the squish wheels' surface speed over the CORAL wheels' (3 in wheels 6.66:1, 2 in wheels 3.14:1)
 const SQUISH: f32 = (0.038 / ALGAE_RATIO) / (CORAL_WHEEL / CORAL_RATIO);
+/// The indexer's hold: where its flex wheels are along the tray (robot frame) and where a CORAL's
+/// middle is as its front end leaves them, fed back; half a CORAL's length; how far off the tray's
+/// middle it takes one (the funnel's mouth); and how fast it turns one lying across end first
+/// (rad/s: an estimate, a quarter turn in a quarter second)
+const FEED_AT: f32 = 0.02;
+const CORAL_HALF: f32 = crate::pieces::CORAL_LEN / 2.0;
+const INDEX_BACK: f32 = FEED_AT - 0.036 - CORAL_HALF;
+const INDEX_WIDE: f32 = 0.13;
+const INDEX_TURN: f32 = 6.0;
 /// how far out of where it's held a CORAL's middle is as its inner end comes onto, or leaves, the
 /// flex wheels (0.035 m toward the mouth from its middle, held)
 const CORAL_REACH: f32 = 0.185;
@@ -663,11 +672,18 @@ pub fn build() -> Build {
         parts,
         zones,
         holds: vec![
+            // (a CORAL in the indexer: its belt and its flex wheels have one that's come onto the
+            // tray, turn it end first, center it and feed it back along the tray until the end
+            // effector's wheels, at the tray's back end, take it from them)
+            Hold { touch: vec![vec!["feed"], vec!["belt"], vec!["funnel_r"], vec!["funnel_l"]], accept: [INDEX_WIDE, 0.6], turn: INDEX_TURN, gives: true,
+                ..Hold::coral(Parent::Chassis, Vector::new(INDEX_BACK, cy, 0.0), Vector::X,
+                    vec![Driver::new("feed", -1.0, 0.0, FEED_AT + 0.036 + CORAL_HALF - INDEX_BACK), Driver::new("belt", -1.0, 0.11 - CORAL_HALF - INDEX_BACK, 0.50 - INDEX_BACK)]) },
             // (a CORAL across the end effector's arm: its flex wheels have it against the plate from
-            // where its inner end comes onto them (its middle CORAL_REACH out past where it's held)
+            // where its inner end comes onto them (its middle CORAL_REACH out past where it's held;
+            // rolling it in, from where that end first meets their rims, a wheel's radius sooner)
             // in to the stop, and roll it out of the mouth the same way)
             Hold { touch: vec![vec!["ee"]], stop: Some(0.0), ..Hold::coral(Parent::Link(3), Vector::new(HELD[0], HELD[1], 0.0), Vector::Y,
-                vec![Driver::new("ee", 1.0, -0.03, CORAL_REACH)]) },
+                vec![Driver::new("ee", 1.0, -0.03, CORAL_REACH).take(0.04)]) },
             // (an ALGAE between the squish wheels: they pull it in onto the frame's top and stall
             // on it there (their stall check: over 20 A, under 50 rps; the motor's 60 A is 200 N at
             // the wheels, less than they grip a ball squashed between them with), and roll it back
