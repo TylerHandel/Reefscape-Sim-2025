@@ -184,13 +184,25 @@ pub struct Hold {
     /// it, it's let go
     pub drive: Vec<Driver>,
     pub gain: f32,
-    /// taken hold of when it touches a roller of each of these groups...
-    pub touch: Vec<&'static str>,
+    /// taken hold of when it touches a roller of each group of any one of these sets (none: without
+    /// touching)...
+    pub touch: Vec<Vec<&'static str>>,
     /// ...with its middle within this of the seat's line (m), and (a CORAL) lying within this of
     /// along it (rad): what's between the wheels far enough for them to draw it in...
     pub accept: [f32; 2],
+    /// ...or (a CORAL) lying any way at all, if its wheels turn one lying across them end first, as
+    /// fast as this (rad/s; 0: they don't): while they're running in, it's turned into line where
+    /// it is, and only then rolled in
+    pub turn: f32,
     /// ...and held until it's pulled this far off the line (m): out of them
     pub lose: f32,
+    /// rollers as wide as the robot take a piece anywhere along them: an axis across the line (the
+    /// link's frame, unit) and how far either side of it (m) a piece rides as it came, neither
+    /// drawn to the middle nor counted as off the line
+    pub span: Option<(Vector, f32)>,
+    /// a CORAL lies any way in it, as it came (rollers that carry one however it's turned): not
+    /// brought into line, and taken whatever way it lies
+    pub free: bool,
     /// sideways: the most the wheels hold before it's pulled out of them (N)
     pub hold: f32,
     /// along: what the wheels can drive it with, their friction on it times their squeeze (N on the
@@ -199,27 +211,41 @@ pub struct Hold {
 }
 
 /// A roller group that has hold of a piece (`Hold::drive`): the way its forward turning moves the
-/// piece (+1 out of the mouth, -1 in), its share of the grip, and how far along the hold, from the
-/// seat (m, + out), the piece's middle can be with these wheels still on it
+/// piece (+1 out of the mouth, -1 in), its share of the grip, how far along the hold, from the
+/// seat (m, + out), the piece's middle can be with these wheels still on it, and how fast these
+/// wheels' surface runs against the group's first roller's (where its speed is read: other than 1
+/// for wheels geared differently off the same motor). `take`: how much further out than `to` they
+/// reach a piece while they're rolling it in (m): wheels that bear on a piece lying on the carpet
+/// ahead of where they could hold one up
 #[derive(Debug, Clone, Copy)]
-pub struct Driver { pub group: &'static str, pub way: f32, pub share: f32, pub from: f32, pub to: f32 }
+pub struct Driver { pub group: &'static str, pub way: f32, pub share: f32, pub from: f32, pub to: f32, pub ratio: f32, pub take: f32 }
 
 impl Driver {
-    pub fn new(group: &'static str, way: f32, from: f32, to: f32) -> Self { Driver { group, way, share: 1.0, from, to } }
+    pub fn new(group: &'static str, way: f32, from: f32, to: f32) -> Self { Driver { group, way, share: 1.0, from, to, ratio: 1.0, take: 0.0 } }
     pub fn share(mut self, share: f32) -> Self { self.share = share; self }
+    pub fn ratio(mut self, ratio: f32) -> Self { self.ratio = ratio; self }
+    pub fn take(mut self, take: f32) -> Self { self.take = take; self }
 }
 
 impl Hold {
     /// a CORAL between wheels on `on`, seated at `seat`, rolled out along `out`
     pub fn coral(on: Parent, seat: Vector, out: Vector, drive: Vec<Driver>) -> Self {
-        Hold { kind: Kind::Coral, on, seat, out: out.normalize(), stop: None, squeeze: 0.0, drive, gain: 1.0, touch: Vec::new(), accept: [0.08, 0.6], lose: 0.12, hold: 300.0, grip: 150.0 }
+        Hold { kind: Kind::Coral, on, seat, out: out.normalize(), stop: None, squeeze: 0.0, drive, gain: 1.0, touch: Vec::new(), accept: [0.08, 0.6], turn: 0.0, lose: 0.12, span: None, free: false, hold: 300.0, grip: 150.0 }
     }
     /// an ALGAE against rollers on `on`, seated at `seat` (where they stop it), rolled out along `out`
     pub fn algae(on: Parent, seat: Vector, out: Vector, drive: Vec<Driver>) -> Self {
-        Hold { kind: Kind::Algae, on, seat, out: out.normalize(), stop: Some(0.0), squeeze: 0.0, drive, gain: 1.0, touch: Vec::new(), accept: [0.07, 0.0], lose: 0.15, hold: 250.0, grip: 450.0 }
+        Hold { kind: Kind::Algae, on, seat, out: out.normalize(), stop: Some(0.0), squeeze: 0.0, drive, gain: 1.0, touch: Vec::new(), accept: [0.07, 0.0], turn: 0.0, lose: 0.15, span: None, free: false, hold: 250.0, grip: 450.0 }
     }
-    /// the wheels on a piece whose middle is `s` along the hold from its seat
-    fn on(&self, s: f32) -> impl Iterator<Item = &Driver> { self.drive.iter().filter(move |d| s >= d.from && s <= d.to) }
+    /// A piece's place against the hold's line, from where its middle is in the link's frame: how
+    /// far along it from the seat, and how it's off the line: the part the wheels draw in, and the
+    /// part along a wide roller's span, which they leave
+    fn place(&self, at: Vector) -> (f32, Vector, Vector) {
+        let l = at - self.seat;
+        let s = l.dot(self.out);
+        let off = l - self.out * s;
+        let ride = self.span.map(|(axis, half)| axis * off.dot(axis).clamp(-half, half)).unwrap_or(Vector::ZERO);
+        (s, off - ride, ride)
+    }
     /// what a piece `s` along it is pushed out with by its own squeeze (N)
     fn spring(&self, s: f32) -> f32 { if self.squeeze > 0.0 { HOLD_SPRING * self.grip * (1.0 - s / self.squeeze).clamp(0.0, 1.0) } else { 0.0 } }
 }
@@ -250,6 +276,8 @@ const HOLD_STOP: f32 = 3000.0;
 const HOLD_OUT: f32 = 0.5;
 /// how much of the wheels' grip a squeezed piece pushes back out with at its seat
 const HOLD_SPRING: f32 = 0.9;
+/// how fast wheels must be rolling a piece in to count as running in (m/s)
+const HOLD_RUNNING: f32 = 0.3;
 
 /// Where a piece is taken or put, as `Brain::sides` is asked about: the REEF (a CORAL scored on it,
 /// or its ALGAE taken), an ALGAE off the carpet, the NET, the PROCESSOR
@@ -611,11 +639,17 @@ impl Robot {
         self.speeds.iter().find(|(g, _)| *g == group).map(|(_, s)| *s).unwrap_or(0.0)
     }
 
+    /// The wheels of a hold that are on a piece whose middle is `s` along it from its seat: within
+    /// their reach, which for those rolling it in now is a little further out (`Driver::take`)
+    fn on(&self, h: &Hold, s: f32) -> Vec<Driver> {
+        h.drive.iter().filter(|d| s >= d.from && s <= d.to + if d.take > 0.0 && d.way * d.ratio * self.surface(d.group) < -HOLD_RUNNING { d.take } else { 0.0 }).copied().collect()
+    }
+
     /// How fast a hold's wheels are rolling a piece `s` along it out of the gripper now (m/s;
     /// negative: in): those on it there, by their shares
     fn hold_out(&self, h: &Hold, s: f32) -> f32 {
         let (mut v, mut n) = (0.0f32, 0.0f32);
-        for d in h.on(s) { v += d.share * d.way * self.surface(d.group); n += d.share; }
+        for d in self.on(h, s) { v += d.share * d.way * d.ratio * self.surface(d.group); n += d.share; }
         if n > 0.0 { h.gain * v / n } else { 0.0 }
     }
 
@@ -648,16 +682,21 @@ impl Robot {
             let (lb, x1) = match h.on { Parent::Chassis => (self.body, next), Parent::Link(k) => (self.links[k].body, poses[k]) };
             let x0 = *physics.bodies[lb].position();
             let Some(p) = physics.bodies.get(g.piece).map(|b| b.translation()) else { continue };
-            let l = x0.inverse() * p - h.seat;
-            let s = l.dot(h.out);
+            let (s, across, ride) = h.place(x0.inverse() * p);
             let v_out = self.hold_out(h, s);
             let b = &mut physics.bodies[g.piece];
             b.wake_up(true);
-            let across = l - h.out * s;
             let keep = 1.0 - (dt / HOLD_TAU).min(1.0);
-            // (rolled along)
-            let s1 = s + v_out * dt;
-            let target = x1 * (h.seat + h.out * s1 + across * keep);
+            // (a CORAL's axis, the way round nearer the hold's line, in the link's frame, and how far
+            // off the line it lies)
+            let axis = (h.kind == Kind::Coral && !h.free).then(|| {
+                let a = x0.rotation.inverse() * (*b.rotation() * Vector::X);
+                if a.dot(h.out) < 0.0 { -a } else { a }
+            });
+            let off = axis.map(|a| a.dot(h.out).clamp(-1.0, 1.0).acos()).unwrap_or(0.0);
+            // (rolled along; one lying across the wheels not until they've turned it into line)
+            let s1 = if off > h.accept[1] { s } else { s + v_out * dt };
+            let target = x1 * (h.seat + h.out * s1 + across * keep + ride);
             let m = b.mass();
             // (the change of velocity that puts it there by the step's end, gravity's pull over the
             // step allowed for)
@@ -683,14 +722,14 @@ impl Robot {
             if hold_dbg() == 2 { eprintln!("  hold {}: s {:.4} v_out {:.2} across {:.4} | dv along {:.3} side {:.3} (caps {:.2} {:.2}) given {:.3} slip {} vel {:.2}", g.hold, s, v_out, across.length(), along, side.length(), cap / m, h.hold * dt / m, ja / m, slip, b.linvel().length()); }
             b.apply_impulse(out * ja + js, true);
             let dbg = (target, b.linvel(), x1);
-            if h.kind == Kind::Coral {
+            if let Some(al) = axis {
                 // (a CORAL brought to lie along the wheels' line, free to turn about its own axis:
-                // turned by what takes its axis there by the step's end)
-                let q = *b.rotation();
-                let a = q * Vector::X;
-                let a = if (x0.rotation.inverse() * a).dot(h.out) < 0.0 { -a } else { a };
-                let al = x0.rotation.inverse() * a;
-                let want = x1.rotation * (h.out + (al - h.out) * keep).normalize_or_zero();
+                // turned by what takes its axis there by the step's end, drawn in as its middle is,
+                // and no faster than wheels that turn one turn it)
+                let a = x0.rotation * al;
+                let to = if h.turn > 0.0 { (off * keep).max(off - h.turn * dt) } else { off * keep };
+                let side = (al - h.out * al.dot(h.out)).normalize_or_zero();
+                let want = x1.rotation * (h.out * to.cos() + side * to.sin());
                 let turn = a.cross(want);
                 let (sin, cos) = (turn.length(), a.dot(want));
                 let w_want = if sin > 1e-6 { turn / sin * sin.atan2(cos) / dt } else { Vector::ZERO };
@@ -732,13 +771,12 @@ impl Robot {
             let g = &self.gripped[k];
             let h = &self.holds[g.hold];
             let keep = physics.bodies.get(g.piece).is_some_and(|b| {
-                let l = frame(physics, h.on).inverse() * b.translation() - h.seat;
-                let s = l.dot(h.out);
-                h.on(s).next().is_some() && (l - h.out * s).length() <= h.lose
+                let (s, off, _) = h.place(frame(physics, h.on).inverse() * b.translation());
+                !self.on(h, s).is_empty() && off.length() <= h.lose
             });
             if keep { k += 1; continue }
             if hold_dbg() > 0 {
-                if let Some(b) = physics.bodies.get(g.piece) { let l = frame(physics, h.on).inverse() * b.translation() - h.seat; let s = l.dot(h.out); eprintln!("hold {}: let go at {:.3} along, {:.3} off its line", g.hold, s, (l - h.out * s).length()); }
+                if let Some(b) = physics.bodies.get(g.piece) { let (s, off, _) = h.place(frame(physics, h.on).inverse() * b.translation()); eprintln!("hold {}: let go at {:.3} along, {:.3} off its line", g.hold, s, off.length()); }
             }
             let g = self.gripped.remove(k);
             for f in g.filters { physics.impulse_joints.remove(f, true); }
@@ -758,15 +796,18 @@ impl Robot {
             };
             let found = pieces.iter().filter(|p| p.kind == h.kind && !taken.contains(&p.body) && !self.gripped.iter().any(|g| g.piece == p.body)).find(|p| {
                 let b = &physics.bodies[p.body];
-                let l = lf.inverse() * b.translation() - h.seat;
-                let s = l.dot(h.out);
-                if hold_dbg() == 4 && l.length() < 0.4 {
-                    eprintln!("  hold {hi} sees one: s {:.3} off {:.3} ({:.3},{:.3},{:.3}) lying {:.2} out {:.2} touching {:?}", s, (l - h.out * s).length(), l.x, l.y, l.z, (lf.rotation.inverse() * (*b.rotation() * Vector::X)).dot(h.out), self.hold_out(h, s), h.touch.iter().map(|grp| self.rollers.iter().filter(|r| r.group == *grp).any(|r| touching(p.body, r.collider))).collect::<Vec<_>>());
+                let (s, off, _) = h.place(lf.inverse() * b.translation());
+                let lying = (lf.rotation.inverse() * (*b.rotation() * Vector::X)).dot(h.out);
+                if hold_dbg() == 4 && (lf.inverse() * b.translation() - h.seat).length() < 0.4 {
+                    eprintln!("  hold {hi} sees one: s {:.3} off {:.3} ({:.3},{:.3},{:.3}) lying {:.2} out {:.2} touching {:?}", s, off.length(), off.x, off.y, off.z, lying, self.hold_out(h, s), h.touch.iter().map(|set| set.iter().map(|grp| self.rollers.iter().filter(|r| r.group == *grp).any(|r| touching(p.body, r.collider))).collect::<Vec<_>>()).collect::<Vec<_>>());
                 }
                 // (where some of its wheels reach it, and those not putting one out)
-                if h.on(s).next().is_none() || self.hold_out(h, s) > 0.05 || (l - h.out * s).length() > h.accept[0] { return false }
-                if h.kind == Kind::Coral && (lf.rotation.inverse() * (*b.rotation() * Vector::X)).dot(h.out).abs() < h.accept[1].cos() { return false }
-                h.touch.iter().all(|grp| self.rollers.iter().filter(|r| r.group == *grp).any(|r| touching(p.body, r.collider)))
+                if self.on(h, s).is_empty() || self.hold_out(h, s) > 0.05 || off.length() > h.accept[0] { return false }
+                // (a CORAL lined up; or lying any way, where the wheels turn one and are running in,
+                // or carry one as it comes)
+                let lined = h.free || lying.abs() >= h.accept[1].cos();
+                if h.kind == Kind::Coral && !lined && !(h.turn > 0.0 && self.hold_out(h, s) < -HOLD_RUNNING) { return false }
+                h.touch.is_empty() || h.touch.iter().any(|set| set.iter().all(|grp| self.rollers.iter().filter(|r| r.group == *grp).any(|r| touching(p.body, r.collider))))
             }).map(|p| p.body);
             let Some(piece) = found else { continue };
             // (the gripper's link, and its sprung rollers, which ride on bodies of their own: a joint
@@ -776,7 +817,7 @@ impl Robot {
             for (wb, on) in self.wheel_bodies.iter().zip(&self.wheel_on) {
                 if *on == h.on { filters.push(physics.impulse_joints.insert(*wb, piece, GenericJointBuilder::new(JointAxesMask::empty()).contacts_enabled(false), true)); }
             }
-            if hold_dbg() > 0 { let l = lf.inverse() * physics.bodies[piece].translation() - h.seat; let s = l.dot(h.out); eprintln!("hold {hi}: taken at {:.3} along, {:.3} off its line, lying {:.2} along it", s, (l - h.out * s).length(), along); }
+            if hold_dbg() > 0 { let (s, off, _) = h.place(lf.inverse() * physics.bodies[piece].translation()); eprintln!("hold {hi}: taken at {:.3} along, {:.3} off its line, lying {:.2} along it", s, off.length(), along); }
             // (held, it isn't swept for what it might hit at speed: that sweep doesn't know the gripper's
             // parts round it are let through, and stops it short of them a step at a time; let go, it
             // is again)
@@ -799,10 +840,13 @@ impl Robot {
             let out = link.rotation() * h.out;
             let v = (pb.velocity_at_point(p) - link.velocity_at_point(p)).dot(out);
             let s = (link.position().inverse() * p - h.seat).dot(h.out);
-            let n: f32 = h.on(s).map(|d| d.share).sum::<f32>().max(1e-3);
-            for d in h.on(s) {
+            let on = self.on(h, s);
+            let n: f32 = on.iter().map(|d| d.share).sum::<f32>().max(1e-3);
+            for d in on {
                 let Some(m) = self.motors.iter_mut().find(|m| m.group == d.group) else { continue };
-                let gain = h.gain.max(0.05);
+                // (the piece's speed over the group's first roller's surface speed: the hold's gain
+                // and these wheels' own gearing)
+                let gain = (h.gain * d.ratio).max(0.05);
                 let cap = h.grip * gain * d.share / n;
                 let collider = m.members[0].0;
                 let (stiff, push) = if g.slip { (cap / 0.005, 0.0) } else { (pb.mass() * gain * gain / dt * d.share / n, h.spring(s) * gain * d.way * d.share / n) };

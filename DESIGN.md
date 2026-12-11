@@ -34,7 +34,9 @@ moved by code, the robot isn't modeled right yet.
   squeeze springs back out as they let it. Everything else still meets the piece by contact, the
   wheels' motor turns against what moving it takes (and stalls on a ball pulled onto its stop, as
   the real one does), and where the wheels end it's let go, moving as it was. It's taken where it
-  is: nothing jumps. Up to the wheels, and from them on, a piece moves by contact alone. A cup that
+  is: nothing jumps. Wheels rolling a piece in off the carpet reach it a little ahead of where
+  they could hold one up, and an intake whose wheels turn a CORAL lying across its mouth end first
+  (2910's) turns it, at the rate they would, before it goes in. Up to the wheels, and from them on, a piece moves by contact alone. A cup that
   holds by vacuum (1690's) is the same kind of thing, and was already.
 - **An ALGAE wraps what presses it**: on a roller, pipe or edge its skin lies round the part's
   curve (as far as the part's inside the ball, to its sides, and no further than an edge's faces);

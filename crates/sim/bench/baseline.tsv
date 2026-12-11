@@ -1,14 +1,14 @@
-2910	intake	20	20	1.95
-2910	intake fast	14	20	1.23
-2910	station	20	20	4.29
-2910	L1	18	20	3.90
-2910	L2	17	20	3.95
-2910	L3	18	20	3.77
-2910	L4	17	20	4.01
-2910	L1 turned	16	20	4.43
-2910	L2 turned	18	20	4.33
-2910	L3 turned	18	20	4.25
-2910	L4 turned	20	20	4.50
+2910	intake	20	20	1.67
+2910	intake fast	20	20	1.14
+2910	station	20	20	3.67
+2910	L1	20	20	3.71
+2910	L2	20	20	3.70
+2910	L3	20	20	3.59
+2910	L4	20	20	3.92
+2910	L1 turned	20	20	4.06
+2910	L2 turned	20	20	3.86
+2910	L3 turned	20	20	3.84
+2910	L4 turned	20	20	4.24
 2910	algae high	20	20	3.03
 2910	algae low	20	20	4.01
 2910	algae high turned	20	20	3.13
@@ -20,28 +20,28 @@
 2910	processor reef	20	20	8.53
 2910	net reef low	20	20	9.43
 2910	processor reef low	20	20	8.78
-5940	intake	17	20	3.01
-5940	intake fast	20	20	2.02
-5940	station	15	20	7.63
-5940	L1	17	20	5.56
-5940	L2	20	20	6.04
-5940	L3	18	20	5.96
-5940	L4	19	20	5.99
-5940	L1 turned	20	20	5.15
-5940	L2 turned	17	20	5.42
-5940	L3 turned	20	20	5.78
-5940	L4 turned	20	20	6.30
-5940	algae high	15	20	3.89
-5940	algae low	14	20	4.84
-5940	algae high turned	20	20	3.75
-5940	algae low turned	18	20	4.76
-5940	algae ground	20	20	2.75
-5940	net	6	20	8.54
-5940	processor	5	20	8.38
-5940	net reef	20	20	10.32
-5940	processor reef	20	20	9.02
-5940	net reef low	12	20	10.34
-5940	processor reef low	18	20	10.58
+5940	intake	17	20	3.00
+5940	intake fast	20	20	2.01
+5940	station	16	20	6.65
+5940	L1	17	20	5.43
+5940	L2	20	20	5.67
+5940	L3	19	20	5.57
+5940	L4	20	20	5.77
+5940	L1 turned	19	20	4.76
+5940	L2 turned	17	20	4.93
+5940	L3 turned	20	20	5.18
+5940	L4 turned	20	20	5.51
+5940	algae high	20	20	3.77
+5940	algae low	20	20	4.72
+5940	algae high turned	20	20	3.64
+5940	algae low turned	20	20	4.64
+5940	algae ground	20	20	2.73
+5940	net	20	20	7.83
+5940	processor	20	20	7.27
+5940	net reef	20	20	8.83
+5940	processor reef	20	20	8.37
+5940	net reef low	20	20	9.43
+5940	processor reef low	20	20	8.34
 1678	intake	20	20	2.18
 1678	intake fast	20	20	1.53
 1678	station	16	20	6.80

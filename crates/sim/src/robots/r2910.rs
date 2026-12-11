@@ -67,6 +67,15 @@ const FRONT_CORAL_AT: f32 = 0.06;
 /// come in between them at the mouth
 const CORAL_BACK: f32 = 0.26;
 const CORAL_OUT: f32 = 0.11;
+/// how far off the channel's middle a CORAL under the horizontal wheels can be and still be taken
+/// (m): what fits between the gussets either side of the mouth (0.152 m out, less its radius)
+const MOUTH: f32 = 0.095;
+/// how fast the intake turns a CORAL lying across its mouth end first (rad/s): a quarter turn in a
+/// fifth of a second. Their side wheels are two durometers of AndyMark compliant wheel (green one
+/// side, blue the other, their tech binder says so a CORAL across the mouth rotates in), and their
+/// code runs the two sides against each other while both front side sensors see one
+/// (INDEX_CORAL_RIGHT_FASTER). The rate is an estimate: no measurement of it is published
+const CORAL_TURN: f32 = 8.0;
 /// (so where its middle is as it leaves them out the back, and, scoring L4 over the front, how far
 /// up the channel's line from the post's top that is: its lower end at the top)
 const BACK_OUT_AT: f32 = CORAL_AT - CORAL_BACK;
@@ -640,9 +649,13 @@ pub fn build() -> Build {
             // them (a volt against two and a half), they hold it back, and it's let out at a walk. On
             // their own they hold nothing up (the channel's open underneath), so past the vertical
             // wheels it's let go, to drop from the mouth or fly from it as fast as it was going.
-            // Forward they all roll it in)
-            Hold { touch: vec!["left", "right"], ..Hold::coral(Parent::Link(2), Vector::new(CORAL_AT, CH_Y, 0.0), Vector::X,
-                vec![Driver::new("left", -1.0, -CORAL_BACK, CORAL_OUT), Driver::new("right", -1.0, -CORAL_BACK, CORAL_OUT), Driver::new("top", -1.0, -0.11, CORAL_OUT).share(2.0)]) },
+            // Forward they all roll it in. They have one that's between the side pairs, or under the
+            // horizontal row anywhere across the mouth (MOUTH): the row rolls it back and the side
+            // wheels, which give, center it; rolling one in off the carpet, the row has it from
+            // where its end comes under it, its middle as far out again. One lying across the mouth
+            // they turn end first (CORAL_TURN) before it goes in)
+            Hold { touch: vec![vec!["left", "right"], vec!["top"]], accept: [MOUTH, 0.6], turn: CORAL_TURN, ..Hold::coral(Parent::Link(2), Vector::new(CORAL_AT, CH_Y, 0.0), Vector::X,
+                vec![Driver::new("left", -1.0, -CORAL_BACK, CORAL_OUT), Driver::new("right", -1.0, -CORAL_BACK, CORAL_OUT), Driver::new("top", -1.0, -0.11, CORAL_OUT).share(2.0).take(CORAL_OUT)]) },
             // (an ALGAE in the mouth: the horizontal wheels and the upper roller, on their one motor,
             // have it once it's in between them, draw it in, squeezed into its skin (ALGAE_IN), and
             // stall on it there: their code knows a held ball by the motor slowed under it to 20 rps
@@ -654,7 +667,7 @@ pub fn build() -> Build {
             // 3.3 to 4.3)
             {
                 let out = Vector::new(ALGAE_AT[0] - (HW[0] + UR[0]) / 2.0, ALGAE_AT[1] - (HW[1] + UR[1]) / 2.0, 0.0).normalize();
-                Hold { touch: vec!["top"], gain: ALGAE_GAIN, grip: 480.0 / ALGAE_GAIN, squeeze: ALGAE_IN, accept: [0.10, 0.0], ..Hold::algae(Parent::Link(2), Vector::new(ALGAE_AT[0], ALGAE_AT[1], 0.0) - out * ALGAE_IN, out, vec![Driver::new("top", 1.0, -0.15, ALGAE_IN + 0.01)]) }
+                Hold { touch: vec![vec!["top"]], gain: ALGAE_GAIN, grip: 480.0 / ALGAE_GAIN, squeeze: ALGAE_IN, accept: [0.10, 0.0], ..Hold::algae(Parent::Link(2), Vector::new(ALGAE_AT[0], ALGAE_AT[1], 0.0) - out * ALGAE_IN, out, vec![Driver::new("top", 1.0, -0.15, ALGAE_IN + 0.01)]) }
             },
         ],
         brain: Box::new(Spectre { pose: Pose2910::Stow, level: 4, intake: Intake::Off, eject: 0.0, raise: false, coral: false, algae: false, lost: 0.0, gone: 0.0, allowed: false, pending: false, side: Side::Front }),

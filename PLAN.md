@@ -34,17 +34,32 @@ simulated. Videos weren't watched; where a fact comes from a forum post it says 
 **Step 1, the test run: done** (10 December). `cargo run --release -p sim --example bench`; the
 README says how to use it. `crates/sim/bench/baseline.tsv` is the last saved table.
 
-**Step 2, grips: 2910 done** (11 December). 5940, 1678 and 1690 are next.
+**Step 2, grips: 2910 and 5940 done** (11 December). 1678 and 1690 are next.
 
-| 2910 | before | after |
+| the 20 tasks measured before | before | after |
 | --- | --- | --- |
-| the 20 tasks measured before | 257 of 400 (64%) | 376 of 400 (94%) |
-| CORAL off the carpet, driven at fast | 10 of 20 | 14 |
-| L1 / L2 / L3 / L4 | 16 / 17 / 15 / 13 | 18 / 17 / 18 / 17 |
-| the same, turned round | 7 / 12 / 11 / 16 | 16 / 18 / 18 / 20 |
+| 2910 | 257 of 400 (64%) | 400 of 400 |
+| 5940 | 333 of 400 (83%) | 385 of 400 (96%) |
+
+| 2910, of 20 | before | after |
+| --- | --- | --- |
+| CORAL off the carpet, driven at fast | 10 | 20 |
+| L1 / L2 / L3 / L4 | 16 / 17 / 15 / 13 | 20 / 20 / 20 / 20 |
+| the same, turned round | 7 / 12 / 11 / 16 | 20 / 20 / 20 / 20 |
 | low REEF ALGAE | 0 | 20 |
 | REEF ALGAE into the PROCESSOR | 1 | 20 |
 | low REEF ALGAE into the NET, the PROCESSOR | 0, 0 | 20, 20 |
+
+Over 60 starts a task, most of them not the ones it was worked on with, 2910 passes 1,318 of
+1,320.
+
+| 5940, of 20 | before | after |
+| --- | --- | --- |
+| REEF ALGAE, high / low | 15 / 14 | 20 / 20 |
+| ALGAE off the carpet into the NET / the PROCESSOR | 6 / 5 | 20 / 20 |
+| low REEF ALGAE into the NET | 12 | 20 |
+| CORAL off the carpet, driven at gently | 17 | 17 |
+| CORAL from the station | 15 | 16 |
 
 What was built, where it differs from section 2:
 
@@ -56,16 +71,21 @@ What was built, where it differs from section 2:
   sideways past their squeeze.
 - **A held ball springs back out of the rollers** that squeeze it. That, with the motor now turning
   against the ball's real mass, gives 2910's NET throw 3.5 m/s where contact gave 3.6.
-- **2910's arm moves at its real speeds with a piece.** The carry caps are gone.
-- **L4 over the front and REEF ALGAE over the back are on**, at their code's poses.
-- **The level of a face's ALGAE comes from the face**, as their code takes it from the tag. Before,
-  2910 guessed it from what its sensing zones swept past and went to the wrong level every time
-  for a low one.
+- **Both robots' arms move at their real speeds with a piece.** The carry caps are gone.
+- **2910's L4 over the front and REEF ALGAE over the back are on**, at their code's poses.
+- **The level of a face's ALGAE comes from the face**, as the teams' code takes it from the tag or
+  the face's angle. Before, both robots guessed it from what their sensing zones swept past;
+  2910 went to the wrong level every time for a low one.
+- **2910's pickup is part of its grip.** Its top wheels have a CORAL anywhere under them across the
+  mouth, from where its end comes under them, and one lying across the mouth is turned end first
+  before it goes in, as the real intake's two wheel durometers do. This was step 3's item; it
+  turned out to be what the last misses needed.
 - Two test rows were added (REEF ALGAE taken turned round), so each robot now has 22 tasks.
 
-What's left on 2910 is all at the ground pickup: a CORAL lying across the mouth when it's driven at
-fast, and one knocked aside by the mouth's edge. The real wheels of two durometers turn the first
-in (step 3).
+What's left on 5940 is its ground intake and indexer, which are still contact alone: a CORAL that
+comes in end-on stalls on the front rollers when driven at gently, and one from the station
+misses 4 times in 20. A first try at carrying it up the intake in a straight line made end-on
+ones worse (they pitch up and jam): it needs the rollers' real path, a line with a bend in it.
 
 ## 1. Where it stands
 

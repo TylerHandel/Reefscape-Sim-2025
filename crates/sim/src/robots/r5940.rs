@@ -15,7 +15,9 @@
 //!     head and the ALGAE squish wheels on its arms. It holds a CORAL across its arm against a plate.
 //!     Pointing down, its flex wheel comes up through the tray's slot under a CORAL the indexer has
 //!     fed back; pointing straight back over a REEF face it hangs the CORAL straight down over L4.
-//! The CORAL goes intake to indexer to end effector by its wheels alone.
+//! The CORAL goes intake to indexer to end effector by its wheels' contacts alone; once it's on the
+//! end effector's wheels, what they do to it is their hold (build()'s `holds`, robot.rs `Hold`), and
+//! an ALGAE between the squish wheels the same.
 //!
 //! ALGAE, as their code (Superstructure, EndEffector, Constants) does it: the end effector's one
 //! motor (a Kraken X60, 60 A stator limit: a real motor here, whose wheels slow and stall under
@@ -40,7 +42,7 @@ use rapier3d::math::{Pose, Rotation, Vector};
 use crate::drive::DriveCfg;
 use crate::field::reef;
 use crate::pieces::{Kind, CORAL_OR};
-use crate::robot::{Brain, Build, Io, Joint, JointKind, Parent, Zone};
+use crate::robot::{Brain, Build, Driver, Hold, Io, Joint, JointKind, Parent, Zone};
 use crate::rollers::{MotorKind, Roller};
 
 /// the frame's half length (29.5 in square)
@@ -64,9 +66,7 @@ enum Pose5940 { Stow, Intake, Level(u8), AlgaeReef(bool), AlgaeGround, PostAlgae
 pub struct Taiyaki { pose: Pose5940, level: u8, eject: f32, coral: bool, indexed: bool, gone: f32, deb: [f32; 2], jam: f32, clear: f32, unseated: f32,
     /// an ALGAE held (their algae CANrange); scoring one: how long it's been at it (the NET's whip,
     /// throw and spit; the PROCESSOR's spit)
-    algae: bool, adeb: f32, ascore: f32, stall: f32,
-    /// (taking a REEF ALGAE: whether it's already gone a level up or down for the one it saw there)
-    switched: bool }
+    algae: bool, adeb: f32, ascore: f32, stall: f32 }
 
 fn debounce(now: bool, was: bool, t: &mut f32, dt: f32) -> bool {
     if now == was { *t = 0.0; return was }
@@ -139,8 +139,20 @@ const ALGAE_NET: f32 = -7.5 / 12.0;
 const ALGAE_AT: [f32; 3] = [0.27, 0.30, -0.15];
 /// the friction of the frame rail an ALGAE seats on
 const SEAT_MU: f32 = 0.5;
+/// where the squish wheels hold an ALGAE (its middle's y in the end effector's frame): pulled in
+/// onto the frame's top, squashed a centimeter into it; and how far out from there it's off them
+/// (its middle past where it just touches both pairs)
+const ALGAE_SEAT: f32 = 0.225;
+const ALGAE_REACH: f32 = 0.10;
+/// the squish wheels' surface speed over the CORAL wheels' (3 in wheels 6.66:1, 2 in wheels 3.14:1)
+const SQUISH: f32 = (0.038 / ALGAE_RATIO) / (CORAL_WHEEL / CORAL_RATIO);
+/// how far out of where it's held a CORAL's middle is as its inner end comes onto, or leaves, the
+/// flex wheels (0.035 m toward the mouth from its middle, held)
+const CORAL_REACH: f32 = 0.185;
 /// How long the end effector runs out to let a CORAL go
 const EJECT_T: f32 = 0.35;
+/// how far the elevator lifts the end effector off a CORAL it's put in the trough (m)
+const L1_CLEAR: f32 = 0.15;
 /// The least the elevator lifts a CORAL being swung round
 const SWING: f32 = 0.45;
 /// How long a CORAL can sit in the indexer before it counts as jammed
@@ -214,11 +226,9 @@ const Z_INDEX: usize = 1;
 const Z_ACROSS: usize = 2;
 const Z_SEATED: usize = 3;
 /// (their algae CANrange, between the squish wheels looking out at an ALGAE: one within 10 cm, one
-/// still within 24 cm; and, reaching for one on the REEF, where one would be a level up or down)
+/// still within 24 cm)
 const Z_ALGAE: usize = 4;
 const Z_ALGAE_HELD: usize = 5;
-const Z_ALGAE_UP: usize = 6;
-const Z_ALGAE_DOWN: usize = 7;
 
 impl Brain for Taiyaki {
     fn update(&mut self, io: &mut Io) {
@@ -243,18 +253,12 @@ impl Brain for Taiyaki {
                 // (holding an ALGAE: the NET (PRE_PLACE_NET), the PROCESSOR (SCORE_PROCESSOR))
                 if l == 4 { self.pose = Pose5940::Net; self.ascore = 0.0; } else if l == 1 { self.pose = Pose5940::Processor; self.ascore = 0.0; }
             } else if self.coral { self.pose = Pose5940::Level(l); }
-            // (pressed again while it's taking one, it stays at the level it's found the face's
-            // ALGAE at, as their code takes the level from the face)
-            else if (l == 2 || l == 3) && !matches!(self.pose, Pose5940::AlgaeReef(_)) { self.pose = Pose5940::AlgaeReef(l == 3); self.switched = false; }
+            // (a REEF ALGAE: at the level the face's is at, whichever was pressed, as their code takes
+            // the level from the face's angle round the REEF)
+            else if l == 2 || l == 3 { self.pose = Pose5940::AlgaeReef(io.reef_algae_high); }
         }
-        if let Pose5940::AlgaeReef(high) = self.pose {
-            // (their code knows the face's ALGAE's level from its angle round the REEF; here, by
-            // seeing it a level up or down)
-            // (once: what its sensing zones see of the next face's ALGAE could otherwise send it back
-            // and forth between the levels)
-            if !self.algae && !self.switched && !high && io.has(Z_ALGAE_UP, Kind::Algae) { self.pose = Pose5940::AlgaeReef(true); self.switched = true; }
-            if !self.algae && !self.switched && high && io.has(Z_ALGAE_DOWN, Kind::Algae) { self.pose = Pose5940::AlgaeReef(false); self.switched = true; }
-        }
+        // (and the face it's nearest now, until it's in at one)
+        if matches!(self.pose, Pose5940::AlgaeReef(_)) && !self.algae && io.reef_gap > 0.5 { self.pose = Pose5940::AlgaeReef(io.reef_algae_high); }
         // (from the carpet (GRABBING_ALGAE_GROUND), held while asked)
         if c.intake && c.algae_mode && !self.algae && !self.coral { self.pose = Pose5940::AlgaeGround; }
         if self.pose == Pose5940::AlgaeGround && !c.intake && !self.algae { self.pose = Pose5940::Stow; }
@@ -339,6 +343,9 @@ impl Brain for Taiyaki {
         } else { self.gone = 0.0; }
         let [mut i, mut h, mut p] = self.joints_for(self.pose);
         if take { i = 0.0; }
+        // (L1 let go: the end effector lifted clear of the CORAL before it backs off, its tail,
+        // still in the mouth over the trough's lip, dropped in, not dragged back out with it)
+        if self.pose == Pose5940::Level(1) && !self.coral && self.eject <= 0.0 && self.gone > 0.0 { h += L1_CLEAR; }
         // (a CORAL in the end effector down at the tray stays down there, in the tray's walls,
         // while the robot's spinning: lifted out and flung, it would fly out)
         let hand = lift(HANDOFF, TRAY + CORAL_OR + 0.003);
@@ -357,15 +364,7 @@ impl Brain for Taiyaki {
         // where it is now)
         let p = if h > now + 0.15 { io.joint("pivot").stopping() } else { p };
         let h = if h < now - 0.05 && (io.q("pivot") - p).abs() > 0.3 { io.joint("stage").stopping() + io.joint("carriage").stopping() } else { h };
-        // (every move on their MotionMagic profiles (SPEEDS), but where the sim can't hold a CORAL
-        // through them: a sim compensation, not their code. Carrying one, the pivot keeps within what
-        // it swung it at before, 4 rad/s and 12 rad/s/s: flung, it pulls out past the end effector's
-        // wheel, which holds it here against a plate)
-        {
-            let (v, a) = SPEEDS[3];
-            let j = io.joint("pivot");
-            (j.vmax, j.amax) = if self.coral { (v.min(4.05), a.min(12.15)) } else { (v, a) };
-        }
+        // (every move on their MotionMagic profiles: SPEEDS, as build() gives the joints)
         io.go("intake", i);
         io.go("stage", h / 2.0);
         io.go("carriage", h / 2.0);
@@ -647,10 +646,6 @@ pub fn build() -> Build {
         // cm. Its cone wide enough to see one off to the side of it, as one on the REEF is)
         Zone { on: Parent::Link(3), center: Vector::new(ALGAE_AT[0], 0.13, ALGAE_AT[2]), half: Vector::new(0.08, 0.13, 0.12), ends: false },
         Zone { on: Parent::Link(3), center: Vector::new(ALGAE_AT[0], 0.20, ALGAE_AT[2]), half: Vector::new(0.14, 0.20, 0.2), ends: false },
-        // (reaching out for one on the REEF (the end effector at -39°), where one a level up, or down,
-        // would be: 0.4 m straight up or down from where it reaches)
-        Zone { on: Parent::Link(3), center: Vector::new(0.58, 0.05, 0.0), half: Vector::new(0.15, 0.15, 0.2), ends: false },
-        Zone { on: Parent::Link(3), center: Vector::new(0.04, 0.65, 0.0), half: Vector::new(0.15, 0.15, 0.2), ends: false },
     ];
     Build {
         team: "5940",
@@ -667,7 +662,21 @@ pub fn build() -> Build {
         joints,
         parts,
         zones,
-        holds: Vec::new(),
-        brain: Box::new(Taiyaki { pose: Pose5940::Stow, level: 4, eject: 0.0, coral: false, indexed: false, gone: 0.0, deb: [0.0; 2], jam: 0.0, clear: 0.0, unseated: 0.0, algae: false, adeb: 0.0, ascore: 0.0, stall: 0.0, switched: false }),
+        holds: vec![
+            // (a CORAL across the end effector's arm: its flex wheels have it against the plate from
+            // where its inner end comes onto them (its middle CORAL_REACH out past where it's held)
+            // in to the stop, and roll it out of the mouth the same way)
+            Hold { touch: vec![vec!["ee"]], stop: Some(0.0), ..Hold::coral(Parent::Link(3), Vector::new(HELD[0], HELD[1], 0.0), Vector::Y,
+                vec![Driver::new("ee", 1.0, -0.03, CORAL_REACH)]) },
+            // (an ALGAE between the squish wheels: they pull it in onto the frame's top and stall
+            // on it there (their stall check: over 20 A, under 50 rps; the motor's 60 A is 200 N at
+            // the wheels, less than they grip a ball squashed between them with), and roll it back
+            // out until it's off them (ALGAE_REACH). They turn slower than the CORAL wheels off the
+            // one motor (SQUISH), and the ball, wedged between the two pairs, goes a little faster
+            // than their surface)
+            Hold { touch: vec![vec!["ee"]], gain: 1.1, grip: 260.0, accept: [0.10, 0.0], ..Hold::algae(Parent::Link(3), Vector::new(ALGAE_AT[0], ALGAE_SEAT, ALGAE_AT[2]), Vector::Y,
+                vec![Driver::new("ee", -1.0, -0.06, ALGAE_REACH).ratio(SQUISH)]) },
+        ],
+        brain: Box::new(Taiyaki { pose: Pose5940::Stow, level: 4, eject: 0.0, coral: false, indexed: false, gone: 0.0, deb: [0.0; 2], jam: 0.0, clear: 0.0, unseated: 0.0, algae: false, adeb: 0.0, ascore: 0.0, stall: 0.0 }),
     }
 }
