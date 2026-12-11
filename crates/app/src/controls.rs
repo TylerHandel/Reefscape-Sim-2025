@@ -1,7 +1,7 @@
 //! The controls (DESIGN.md): the left stick drives (relative to the camera), the right stick turns;
 //! LB / RB auto-align to the REEF's left / right BRANCH (as the camera sees them); Y / X / B / A pick
-//! L4 / L3 / L2 / L1 (with no CORAL, X and B take the high and low ALGAE off the REEF; holding an
-//! ALGAE, Y is the NET and A the PROCESSOR); RT scores, LT intakes; D-pad up / down: CORAL / ALGAE
+//! L4 / L3 / L2 / L1 (with no CORAL, X or B takes the REEF's ALGAE, at the level the face in front
+//! has it; holding an ALGAE, Y is the NET and A the PROCESSOR); RT scores, LT intakes; D-pad up / down: CORAL / ALGAE
 //! mode; D-pad left: the next camera; the left stick's click climbs, the right's turns the camera
 //! round. On a keyboard: WASD drive, Q / E turn, 1-4 the levels (or Y X B A keys: U I O P), Space
 //! scores, Left Shift intakes, Z / C align left / right, R / F CORAL / ALGAE mode, V the camera, T

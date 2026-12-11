@@ -34,7 +34,8 @@ simulated. Videos weren't watched; where a fact comes from a forum post it says 
 **Step 1, the test run: done** (10 December). `cargo run --release -p sim --example bench`; the
 README says how to use it. `crates/sim/bench/baseline.tsv` is the last saved table.
 
-**Step 2, grips: done on all four** (11 December).
+**Step 2, grips: done on all four** (11 December). Next is step 3 of section 7: the real-robot
+fixes, of which 2910's crosswise pickup is already in.
 
 | the 20 tasks measured before | before | after |
 | --- | --- | --- |
@@ -98,8 +99,9 @@ What was built, where it differs from section 2:
   says their far bar lets the ball slide: an inference from their numbers.
 - **2910's L4 over the front and REEF ALGAE over the back are on**, at their code's poses.
 - **The level of a face's ALGAE comes from the face**, as the teams' code takes it from the tag or
-  the face's angle. Before, all three guessed it from what their sensing zones swept past;
-  2910 went to the wrong level every time for a low one.
+  the face's angle. Before, all four guessed it from what their sensing zones swept past;
+  2910 went to the wrong level every time for a low one. So with no CORAL, X and B now do the
+  same thing: take the ALGAE off the face in front, wherever on it it is.
 - **2910's pickup is part of its grip.** Its top wheels have a CORAL anywhere under them across the
   mouth, from where its end comes under them, and one lying across the mouth is turned end first
   before it goes in, as the real intake's two wheel durometers do. This was step 3's item; it

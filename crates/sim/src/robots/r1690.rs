@@ -82,9 +82,7 @@ pub struct Orbit { pose: Pose1690, level: u8, coral: bool, indexed: bool, deb: [
     seal: bool,
     /// which end it's scoring with (or taking the REEF's ALGAE with), once it's set to (kept while
     /// it's out there); and how the robot faced each place last step, to choose by till then
-    side: Option<Side>, side_at: At, facing: Facing,
-    /// (taking a REEF ALGAE: whether it's already gone a level up or down for the one it saw there)
-    switched: bool }
+    side: Option<Side>, side_at: At, facing: Facing }
 
 fn debounce(now: bool, was: bool, t: &mut f32, dt: f32) -> bool {
     if now == was { *t = 0.0; return was }
@@ -162,13 +160,10 @@ const Z_INDEX: usize = 1;
 const Z_FRONT: usize = 2;
 const Z_BACK: usize = 3;
 const Z_FLOOR: usize = 4;
-/// (and an ALGAE on the cup; with the wand out level at the REEF, where one would be a level up or
-/// down: as 2910's, their code would know which level a face's ALGAE is at; here, by seeing it)
+/// (and an ALGAE on the cup)
 const Z_ALGAE: usize = 5;
-const Z_ALGAE_UP: usize = 6;
-const Z_ALGAE_DOWN: usize = 7;
 /// (an ALGAE square on the cup, as it must be for the cup to seal on one off the carpet)
-const Z_SEAL: usize = 8;
+const Z_SEAL: usize = 6;
 /// where the REEF's ALGAE sit (their middles, low and high, settled down onto their BRANCHES)
 /// (where staged ALGAE rest on the REEF: the soft ball between its pipes, sim::algae)
 const ALGAE_LOW: f32 = 0.93;
@@ -234,10 +229,12 @@ impl Brain for Orbit {
             if self.algae {
                 if l == 4 { self.pose = Pose1690::Net; } else if l == 1 { self.pose = Pose1690::Processor; }
             } else if self.coral { self.pose = Pose1690::Level(l); }
-            // (pressed again while it's taking one, it stays at the level it's found the face's
-            // ALGAE at)
-            else if (l == 2 || l == 3) && self.release <= 0.0 && !matches!(self.pose, Pose1690::AlgaeReef(_)) { self.pose = Pose1690::AlgaeReef(l == 3); self.switched = false; }
+            // (a REEF ALGAE: at the level the face's is at, whichever was pressed: a team's code
+            // knows it from the face's tag)
+            else if (l == 2 || l == 3) && self.release <= 0.0 { self.pose = Pose1690::AlgaeReef(io.reef_algae_high); }
         }
+        // (and the face it's nearest now, until it's in at one)
+        if matches!(self.pose, Pose1690::AlgaeReef(_)) && !self.algae && io.reef_gap > 0.5 { self.pose = Pose1690::AlgaeReef(io.reef_algae_high); }
         // (the end to use: chosen as it's set to score (or to take the REEF's ALGAE), the end the
         // robot faced it with more, and kept while it's out there)
         self.facing = io.facing;
@@ -245,13 +242,6 @@ impl Brain for Orbit {
         match at {
             None => self.side = None,
             Some(at) => if self.side.is_none() || self.side_at != at { self.side = Some(self.sides(at).pick(io.facing.at(at))); self.side_at = at; },
-        }
-        if let Pose1690::AlgaeReef(high) = self.pose {
-            // (the wand out over the back, its zones the other way up; and once only: what its sensing
-            // zones see of the next face's ALGAE could otherwise send it back and forth between the levels)
-            let (up, down) = if self.side == Some(Side::Back) { (Z_ALGAE_DOWN, Z_ALGAE_UP) } else { (Z_ALGAE_UP, Z_ALGAE_DOWN) };
-            if !self.algae && !self.switched && !high && io.has(up, Kind::Algae) { self.pose = Pose1690::AlgaeReef(true); self.switched = true; }
-            if !self.algae && !self.switched && high && io.has(down, Kind::Algae) { self.pose = Pose1690::AlgaeReef(false); self.switched = true; }
         }
         // (an ALGAE on the carpet: LT in ALGAE mode, none held, lets the wand down behind for it;
         // let go of LT, back up. Once it's on the cup, carried as one off the REEF)
@@ -560,8 +550,6 @@ pub fn build() -> Build {
         Zone { on: Parent::Chassis, center: Vector::new(0.66, 0.06, 0.0), half: Vector::new(0.16, 0.06, 0.3), ends: true },
         // (an ALGAE against the cup: its middle a radius off the cup's face)
         Zone { on: Parent::Link(3), center: Vector::new(0.0, -WAND - ALGAE_R - 0.01, 0.0), half: Vector::new(0.08, 0.025, 0.08), ends: false },
-        Zone { on: Parent::Link(3), center: Vector::new(0.40, -WAND - ALGAE_R, 0.0), half: Vector::new(0.12, 0.2, 0.15), ends: false },
-        Zone { on: Parent::Link(3), center: Vector::new(-0.40, -WAND - ALGAE_R, 0.0), half: Vector::new(0.12, 0.2, 0.15), ends: false },
         // (an ALGAE met square on the cup: its middle on the cup's line, within a few degrees)
         Zone { on: Parent::Link(3), center: Vector::new(0.0, -WAND - ALGAE_R, 0.0), half: Vector::new(SEAL, 0.015, SEAL), ends: false },
     ];
@@ -584,7 +572,7 @@ pub fn build() -> Build {
                 ..Hold::coral(Parent::Chassis, Vector::new(0.0, TRAY + CORAL_OR, 0.0), Vector::X,
                     vec![Driver::new("feed", -1.0, -0.03, FEED_REACH), Driver::new("belt", -1.0, 0.0, BELT_REACH)]) },
         ],
-        brain: Box::new(Orbit { pose: Pose1690::Stow, level: 4, coral: false, indexed: false, deb: [0.0; 3], vacuum: false, grab: 0.0, settle: 0.0, clear: 0.0, tries: 0, floor: false, scoop: 0.0, gone: 0.0, release: 0.0, lower: 0.0, algae: false, throw: 0.0, seal: false, side: None, side_at: At::Reef, facing: Facing::default(), switched: false }),
+        brain: Box::new(Orbit { pose: Pose1690::Stow, level: 4, coral: false, indexed: false, deb: [0.0; 3], vacuum: false, grab: 0.0, settle: 0.0, clear: 0.0, tries: 0, floor: false, scoop: 0.0, gone: 0.0, release: 0.0, lower: 0.0, algae: false, throw: 0.0, seal: false, side: None, side_at: At::Reef, facing: Facing::default() }),
     }
 }
 

@@ -73,8 +73,8 @@ Driving as in MoSimulator / FRSim (left stick translate field-relative, right st
 | --- | --- |
 | LB / RB | Auto-align to the nearest REEF face's left / right BRANCH (left and right as the camera sees it) |
 | Y | L4 (holding ALGAE: BARGE / NET) |
-| X | L3 (no CORAL: ALGAE intake at the high ALGAE) |
-| B | L2 (no CORAL: ALGAE intake at the low ALGAE) |
+| X | L3 (no CORAL: takes the REEF's ALGAE) |
+| B | L2 (no CORAL: takes the REEF's ALGAE) |
 | A | L1 (holding ALGAE: PROCESSOR) |
 | RT | Score |
 | LT | Intake (CORAL or ALGAE, by the mode) |
@@ -85,7 +85,9 @@ Driving as in MoSimulator / FRSim (left stick translate field-relative, right st
 | Select (View) | Pause menu (resume, restart, controls, main menu: where the robot is chosen) |
 | Start (Menu) / Enter | Start the match (robots disabled until then); once it's over, start it over with the same robot. While it's on, Enter starts it over, and so does Menu held 1 s |
 
-Robots built for it can take a CORAL while holding an ALGAE.
+Robots built for it can take a CORAL while holding an ALGAE. With no CORAL, X and B do the same
+thing: the robot takes the ALGAE off the face in front at the level that face has it, which a
+team's code knows from the face's tag.
 
 Start (Menu) and Select (View) aren't in the original spec; the user chose them: Menu starts the match and
 restarts it (held a second while it's on, so a brush of it doesn't throw a match away), View opens the
