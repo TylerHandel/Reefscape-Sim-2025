@@ -271,6 +271,25 @@ const HOLD_STOP: f32 = 3000.0;
 const HOLD_OUT: f32 = 0.5;
 /// how much of the wheels' grip a squeezed piece pushes back out with at its seat
 const HOLD_SPRING: f32 = 0.9;
+/// how near a cup's lip must be to a piece to seal on it (m)
+const CUP_SEAL: f32 = 0.002;
+/// how far a piece on a cup can be forced off its place on it, its lip giving, before the mechanism
+/// driving it there stalls (m); and how far before the cup has lost it
+const CUP_GIVE: f32 = 0.006;
+const CUP_LOSE: f32 = 0.03;
+
+/// A piece on a suction cup (Robot::suction): the vacuum's hold is a joint keeping it where it was
+/// against the cup when it sealed
+#[derive(Debug, Clone)]
+pub struct Sealed {
+    pub cup: ColliderHandle, pub piece: RigidBodyHandle, joint: ImpulseJointHandle,
+    /// whether the piece was swept for what it might hit at speed before: on the cup it isn't, as in
+    /// a gripper (that sweep, meeting the cup it's against, stopped the piece short of it and left
+    /// the joint holding nothing: an ALGAE lifted at 5 m/s went on up through the cup)
+    ccd: bool,
+    /// how far it was forced off its place on the cup, as of the step before (m)
+    off: f32,
+}
 /// further than this from a hold's seat (m), a piece isn't looked at: past any gripper's reach
 const HOLD_NEAR: f32 = 1.5;
 /// how fast wheels must be set to roll a piece in to count as run in (m/s)
@@ -457,8 +476,8 @@ pub struct Robot {
     /// hard its links pressed a pinned ALGAE (N)
     pub crush: f32,
     pub squeeze: f32,
-    /// pieces held to suction cups: the cup, the piece's body, the joint holding it
-    pub held: Vec<(ColliderHandle, RigidBodyHandle, ImpulseJointHandle)>,
+    /// pieces held to suction cups
+    pub held: Vec<Sealed>,
     /// its grippers' holds, and the pieces they have hold of
     pub holds: Vec<Hold>,
     pub gripped: Vec<Gripped>,
@@ -605,37 +624,48 @@ impl Robot {
     /// The chassis's pose
     pub fn pose(&self, physics: &PhysicsWorld) -> Pose { *physics.bodies[self.body].position() }
 
-    /// Its suction cups, after the step: one switched on (run over 0.5) that a piece touches holds
-    /// it where it is against it (a joint keeping the piece where it is to the cup's link); one
-    /// switched off lets go
+    /// How far a piece on a cup is forced off its place on it (m): carried, not at all; pressed
+    /// against the robot or the field by the cup's link, as far as that's driven it
+    fn sealed_off(&self, physics: &PhysicsWorld, h: &Sealed) -> f32 {
+        let (Some(link), Some(joint), Some(b)) = (physics.colliders.get(h.cup).and_then(|c| c.parent()), physics.impulse_joints.get(h.joint), physics.bodies.get(h.piece)) else { return 0.0 };
+        (b.translation() - (*physics.bodies[link].position() * joint.data.local_frame1).translation).length()
+    }
+
+    /// Its suction cups, after the step: one switched on (run over 0.5) whose lip is on a piece
+    /// holds it where it is against it (a joint keeping the piece where it is to the cup's link);
+    /// one switched off lets go, and one whose piece is forced further off it than its lip can
+    /// follow (CUP_LOSE) has lost it
     pub fn suction(&mut self, physics: &mut PhysicsWorld, rollers: &crate::rollers::Rollers, pieces: &[crate::pieces::Piece]) {
+        let mut k = 0;
+        while k < self.held.len() {
+            let h = &self.held[k];
+            let on = rollers.get(h.cup).is_some() && self.rollers.iter().find(|rp| rp.collider == h.cup).is_some_and(|rp| self.speeds.iter().any(|(g, s)| *g == rp.group && *s > 0.5));
+            if on && self.sealed_off(physics, h) <= CUP_LOSE { k += 1; continue }
+            let h = self.held.remove(k);
+            physics.impulse_joints.remove(h.joint, true);
+            if let Some(b) = physics.bodies.get_mut(h.piece) { b.enable_ccd(h.ccd); }
+        }
         for rp in &self.rollers {
             let Some(r) = rollers.get(rp.collider) else { continue };
-            if !r.suction { continue }
-            let on = self.speeds.iter().find(|(g, _)| *g == rp.group).is_some_and(|(_, s)| *s > 0.5);
-            let holding = self.held.iter().position(|(c, _, _)| *c == rp.collider);
-            match (on, holding) {
-                (false, Some(i)) => {
-                    let (_, _, j) = self.held.remove(i);
-                    physics.impulse_joints.remove(j, true);
-                }
-                (true, None) => {
-                    let Some(link) = physics.colliders[rp.collider].parent() else { continue };
-                    let touching = physics.narrow_phase.contact_pairs_with(rp.collider).find_map(|pair| {
-                        if !pair.has_any_active_contact() { return None }
-                        let other = if pair.collider1 == rp.collider { pair.collider2 } else { pair.collider1 };
-                        let ob = physics.colliders.get(other)?.parent()?;
-                        pieces.iter().any(|p| p.body == ob).then_some(ob)
-                    });
-                    if let Some(pb) = touching {
-                        let rel = physics.bodies[link].position().inverse() * *physics.bodies[pb].position();
-                        let j = FixedJointBuilder::new().local_frame1(rel).local_frame2(Pose::IDENTITY);
-                        let h = physics.impulse_joints.insert(link, pb, j, true);
-                        self.held.push((rp.collider, pb, h));
-                    }
-                }
-                _ => {}
-            }
+            if !r.suction || self.held.iter().any(|h| h.cup == rp.collider) { continue }
+            if !self.speeds.iter().find(|(g, _)| *g == rp.group).is_some_and(|(_, s)| *s > 0.5) { continue }
+            let Some(link) = physics.colliders[rp.collider].parent() else { continue };
+            // (on it: its lip within CUP_SEAL of the piece, not the 2 cm ahead of a contact at which
+            // the engine already has the pair: sealed from there, with the wand still coming down,
+            // every CORAL taken was driven 12 mm into the tray under it, and one in thirty was shot
+            // out from under the cup hard enough to throw the robot across the field)
+            let touching = physics.narrow_phase.contact_pairs_with(rp.collider).find_map(|pair| {
+                if !pair.has_any_active_contact() || !pair.manifolds().iter().any(|m| m.points.iter().any(|p| p.dist <= CUP_SEAL)) { return None }
+                let other = if pair.collider1 == rp.collider { pair.collider2 } else { pair.collider1 };
+                let ob = physics.colliders.get(other)?.parent()?;
+                pieces.iter().any(|p| p.body == ob).then_some(ob)
+            });
+            let Some(pb) = touching else { continue };
+            let rel = physics.bodies[link].position().inverse() * *physics.bodies[pb].position();
+            let joint = physics.impulse_joints.insert(link, pb, FixedJointBuilder::new().local_frame1(rel).local_frame2(Pose::IDENTITY), true);
+            let ccd = physics.bodies[pb].is_ccd_enabled();
+            physics.bodies[pb].enable_ccd(false);
+            self.held.push(Sealed { cup: rp.collider, piece: pb, joint, ccd, off: 0.0 });
         }
     }
 
@@ -677,9 +707,16 @@ impl Robot {
     }
 
     /// The bodies a held ALGAE's soft contacts leave out (algae.rs finds what it overlaps by itself):
-    /// the gripper's link and its sprung rollers, for each ALGAE held
+    /// the gripper's link and its sprung rollers, for each ALGAE held; and, for one on a cup, the
+    /// cup's link: the vacuum's hold is its joint, and its skin on the cup presses nothing (a patch
+    /// there, with its own joints between the same two bodies, left the cup's joint holding nothing:
+    /// the ball went on up through the cup when the elevator stopped)
     pub fn soft_skips(&self) -> Vec<(RigidBodyHandle, RigidBodyHandle)> {
         let mut out = Vec::new();
+        for h in &self.held {
+            if let Some(k) = self.link_colliders.iter().position(|cs| cs.contains(&h.cup)) { out.push((h.piece, self.links[k].body)); }
+            else if self.chassis_colliders.contains(&h.cup) { out.push((h.piece, self.body)); }
+        }
         for g in &self.gripped {
             let h = &self.holds[g.hold];
             if h.kind != Kind::Algae { continue }
@@ -893,7 +930,8 @@ impl Robot {
     /// a link would drive a piece deep into it (pinned against the field or the robot), the joints
     /// stop where they were this step. A CORAL is rigid: how deep it's pressed into the link says
     /// how hard. An ALGAE is soft (algae.rs): it's how hard its patches against the link's rigid
-    /// parts press it, past ALGAE_STALL; its rigid core, once a link reaches it, as a CORAL.
+    /// parts press it, past ALGAE_STALL; its rigid core, once a link reaches it, as a CORAL. One on
+    /// a cup: how far it's forced off its place there.
     pub fn stall(&mut self, physics: &PhysicsWorld, pieces: &[crate::pieces::Piece], soft: &crate::algae::Soft) {
         let mut crush = false;
         let mut deepest = 0.0f32;
@@ -940,6 +978,17 @@ impl Robot {
                     }
                 }
             }
+        }
+        // (a piece on a cup forced off its place on it: the cup's link is driving it into something,
+        // the robot's own tray or the field, and a joint to a link gives it all the force there is.
+        // Driving it further than last step stalls; backing off, or holding, is free)
+        for k in 0..self.held.len() {
+            let off = self.sealed_off(physics, &self.held[k]);
+            if off > CUP_GIVE && off > self.held[k].off + 0.0005 {
+                if std::env::var("STALLDBG").is_ok() { eprintln!("stall: the piece on a cup forced {:.4} m off its place, its skin pressed {:.0} N in all", off, soft.patches(self.held[k].piece).iter().map(|q| q.force).sum::<f32>()); }
+                crush = true;
+            }
+            self.held[k].off = off;
         }
         self.crush = deepest;
         self.squeeze = hardest;

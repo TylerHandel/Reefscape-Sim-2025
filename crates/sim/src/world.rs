@@ -205,7 +205,7 @@ impl World {
         for r in &mut self.robots { r.suction(&mut self.physics, &self.rollers, &self.pieces); }
         for ri in 0..self.robots.len() {
             // (a piece is in one gripper at a time: not one another robot, or a cup, has)
-            let taken: Vec<RigidBodyHandle> = self.robots.iter().enumerate().flat_map(|(k, r)| r.held.iter().map(|h| h.1).chain(r.gripped.iter().filter(move |_| k != ri).map(|g| g.piece))).collect();
+            let taken: Vec<RigidBodyHandle> = self.robots.iter().enumerate().flat_map(|(k, r)| r.held.iter().map(|h| h.piece).chain(r.gripped.iter().filter(move |_| k != ri).map(|g| g.piece))).collect();
             self.robots[ri].holds(&mut self.physics, &self.pieces, &self.soft, &taken);
         }
         self.time += dt;
