@@ -269,12 +269,18 @@ fn level_aim(l: u8) -> (f32, f32, f32) {
 }
 
 /// Their end effector's speeds (volts, here surface speeds, m/s, about 0.25 a volt): taking a CORAL in
-/// (6 V), letting it go at L1 (2 V), L2/L3 (3 V) and L4 (10 V). Holding one they run it in at 1 V;
+/// (6 V), letting it go at L2/L3 (3 V) and L4 (10 V). Holding one they run it in at 1 V;
 /// here it stands still: a stalled roller grips as hard as one turning in, and one turning in drove a
 /// CORAL held by its end round past its stop as the arm swung
 const EE_IN: f32 = 1.4;
 const EE_HOLD: f32 = 0.0;
-fn ee_out(l: u8) -> f32 { match l { 1 => 0.5, 4 => 2.5, _ => 0.75 } }
+/// Letting one go at L1 (m/s): not theirs. Their 2 V (kCoralOuttakeVoltageL1) is 0.45 m/s through
+/// their gearing, and from this claw, which isn't their inside grip, a CORAL let out that slowly is
+/// left perched on the trough's lip and their ALGAE roller, and slides off the lip when the robot
+/// backs away (3 of 20 stayed). From 0.7 to 1.1 m/s it's laid in the trough every time (40 of 40
+/// at each); past 1.2 it's thrown over it
+const L1_OUT: f32 = 0.9;
+fn ee_out(l: u8) -> f32 { match l { 1 => L1_OUT, 4 => 2.5, _ => 0.75 } }
 /// How long after the claw's let one go their code waits before it's done (L2/L3, the rest)
 /// (coralScore: 0.18 s at L2/L3, 0.05 s at L4; L1's softCoralScore 0.4 s)
 fn let_go(l: u8) -> f32 { match l { 2 | 3 => 0.18, 1 => 0.4, _ => 0.05 } }
