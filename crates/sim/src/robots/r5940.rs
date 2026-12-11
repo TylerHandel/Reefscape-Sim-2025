@@ -475,13 +475,17 @@ pub fn build() -> Build {
             parts.push((Parent::Link(0), cyl_z(0.14, 0.051, c), Some(("intake", roll(-Vector::Z, c, 0.051, 2500.0).press(Vector::Y).travel(0.02).tread(Material::Squish)))));
         }
         // (the plate from the flex wheels onto the tray; the side plates; the wedges to the indexer)
-        // (a ramp from among the flex wheels (its front edge under their tops, so a CORAL rolls off
-        // them onto it) up over the bumper to the tray)
-        let (x0, y0, x1, y1) = (0.50f32, 0.133f32, 0.37f32, TRAY);
-        let slope = (y1 - y0).atan2(x1 - x0);
-        let n = Vector::new(-slope.sin(), slope.cos(), 0.0) * if slope.cos() < 0.0 { -1.0 } else { 1.0 };
-        parts.push((Parent::Link(0), ColliderBuilder::cuboid(((x1 - x0).powi(2) + (y1 - y0).powi(2)).sqrt() / 2.0 + 0.005, 0.006, 0.30)
-            .position(Pose::from_parts(at((x0 + x1) / 2.0, (y0 + y1) / 2.0) - n * 0.006, Rotation::from_rotation_z((y1 - y0).atan2(x1 - x0) + std::f32::consts::PI))).material(Material::Polycarbonate), None));
+        // (a ramp from among the flex wheels up over the bumper to the tray: its front edge behind
+        // their tops' middle and below where a CORAL sinks into their treads, so a CORAL's end
+        // riding up the wheels' fronts never finds an edge standing proud of them to butt into:
+        // with the edge 6 mm under their tops and ahead of their middle, one coming in end first
+        // was stopped dead by it one time in three)
+        let (x0, y0, x1, y1) = (0.478f32, 0.124f32, 0.37f32, TRAY);
+        let mut ramp = Vec::new();
+        for z in [-0.30f32, 0.30] {
+            for (x, y) in [(x0, y0), (x1, y1), (x1, y1 - 0.012), (x0 - 0.01, y0 - 0.010)] { ramp.push(at(x, y) + Vector::new(0.0, 0.0, z)); }
+        }
+        parts.push((Parent::Link(0), ColliderBuilder::convex_hull(&ramp).unwrap().material(Material::Polycarbonate), None));
         for s in [1.0f32, -1.0] {
             parts.push((Parent::Link(0), ColliderBuilder::cuboid(0.19, 0.17, 0.006).translation(at(0.47, 0.17) + Vector::new(0.0, 0.0, s * 0.345)), None));
             let (a, b) = (Vector::new(0.47, 0.0, s * 0.34), Vector::new(0.38, 0.0, s * 0.18));
