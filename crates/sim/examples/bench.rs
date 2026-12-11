@@ -8,6 +8,9 @@
 //!   ONLY=<robot>:<task>:<seed> (TRACE=1)                    one run, said in full (and step by step)
 //!   JOBS=<n>        how many run at once (every core, unless set)
 //!
+//! A run in which anything is flung (a piece or the robot over 20 m/s: nothing on the field goes a
+//! third that fast) fails, whatever else it did: `flung` says how many.
+//!
 //! The solver's settings stay the game's own. What changes from seed to seed is what a driver
 //! meets: where the robot starts (within 12 cm and 8 degrees), where the piece on the carpet lies
 //! (15 cm nearer or further, 5 cm aside) and how it's turned (any way round), and how fast the
@@ -16,7 +19,8 @@
 //!
 //! The tasks:
 //!   - `intake`, `intake fast`: a CORAL off the carpet, driven at gently (0.45 to 0.7 m/s) or as a
-//!     driver in a hurry does (1.2 to 2.2 m/s): held 2 s;
+//!     driver in a hurry does (1.2 to 2.2 m/s): held 2 s; `intake wide`: one lying anywhere across
+//!     the intake's width (`reach`), not just in front of its middle, driven at at 0.6 to 1.6 m/s;
 //!   - `station`: a CORAL from the CORAL STATION: held 2 s;
 //!   - `L1`..`L4`: a CORAL taken off the carpet, then scored on the REEF's nearest face at that
 //!     level (the REEF's ALGAE off it first, as a partner would have): on it 2 s after;
@@ -51,13 +55,22 @@ struct Task {
     /// how fast the scripted driver drives at a piece on the carpet (m/s, from..to), if the task
     /// sets it
     approach: Option<[f32; 2]>,
+    /// the piece on the carpet lies anywhere across the robot's intake (`reach`), not within 5 cm
+    /// of straight ahead
+    wide: bool,
 }
 
+/// How far to either side of its middle a robot's ground intake takes a CORAL's middle (m): the
+/// full-width ones a CORAL lying across them still between their side plates (0.345 m out); 2910's
+/// what comes into its mouth
+fn reach(robot: &str) -> f32 { if robot == "2910" { 0.08 } else { 0.17 } }
+
 fn tasks() -> Vec<Task> {
-    let t = |name, scene, secs, judge| Task { name, scene, opts: Opts::default(), secs, judge, clear_reef: false, approach: None };
+    let t = |name, scene, secs, judge| Task { name, scene, opts: Opts::default(), secs, judge, clear_reef: false, approach: None, wide: false };
     let mut v = vec![
         Task { approach: Some([0.45, 0.7]), ..t("intake", "intake", 8.0, Judge::HoldCoral) },
         Task { approach: Some([1.2, 2.2]), ..t("intake fast", "intake", 8.0, Judge::HoldCoral) },
+        Task { approach: Some([0.6, 1.6]), wide: true, ..t("intake wide", "intake", 8.0, Judge::HoldCoral) },
         t("station", "station", 16.0, Judge::HoldCoral),
     ];
     for (l, (name, scene)) in [("L1", "score1"), ("L2", "score2"), ("L3", "score3"), ("L4", "score4")].into_iter().enumerate() {
@@ -103,7 +116,13 @@ struct Run {
     held: Option<f32>,
     /// what the seed made of it, for saying a failure over again
     note: String,
+    /// the fastest a piece or the robot ever went (m/s)
+    fastest: f32,
 }
+
+/// faster than this (m/s), a piece or a robot has been flung: the fastest thing on the field, an
+/// ALGAE thrown at the NET, leaves at about 6
+const FLUNG: f32 = 20.0;
 
 fn run(robot: &str, task: &Task, seed: u64, trace: bool) -> Run {
     let mut rng = Rng::new(robot, task.name, seed);
@@ -125,7 +144,8 @@ fn run(robot: &str, task: &Task, seed: u64, trace: bool) -> Run {
         let nominal = if task.scene == "groundalgae" || task.scene == "net" || task.scene == "processor" { 1.4 } else { 1.25 };
         let ahead = nominal + rng.range(-0.15, 0.15);
         o.ahead = Some(ahead);
-        o.aside = rng.range(-0.05, 0.05);
+        let aside = if task.wide { reach(robot) } else { 0.05 };
+        o.aside = rng.range(-aside, aside);
         angle = rng.range(-180.0, 180.0);
         if let Some([lo, hi]) = task.approach { o.approach = Some(rng.range(lo, hi)); }
         note = format!("start moved ({:.2}, {:.2}) m and {:.0} deg; piece {:.2} m ahead, {:.2} aside, turned {:.0} deg{}", by.x, by.z, yaw, ahead, o.aside, angle,
@@ -140,6 +160,7 @@ fn run(robot: &str, task: &Task, seed: u64, trace: bool) -> Run {
     let mut since: Option<f32> = None;
     let mut held: Option<f32> = None;
     let stay = match task.judge { Judge::Net | Judge::Processor => 0.3, _ => 2.0 };
+    let mut fastest = 0.0f32;
     // (TRACE: a line every EVERY steps (60), from FROM s on)
     let every: usize = std::env::var("EVERY").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
     let from: f32 = std::env::var("FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
@@ -150,6 +171,9 @@ fn run(robot: &str, task: &Task, seed: u64, trace: bool) -> Run {
         let r = &w.robots[0];
         let (coral, algae) = r.brain.holding();
         let p = w.physics.bodies[r.body].translation();
+        // (what's on the field: the REEF's ALGAE taken off first are far off it, falling)
+        fastest = w.pieces.iter().map(|q| q.body).chain([r.body]).map(|b| &w.physics.bodies[b]).filter(|b| b.translation().x.abs() < 20.0 && b.translation().y > -1.0)
+            .map(|b| b.linvel().length()).fold(fastest, f32::max);
         // (an ALGAE it says it holds is one off the carpet, within its reach)
         let with_it = || w.pieces.iter().filter(|q| q.kind == Kind::Algae).map(|q| w.physics.bodies[q.body].translation())
             .any(|q| q.y > sim::pieces::ALGAE_R + 0.03 && Vector::new(q.x - p.x, 0.0, q.z - p.z).length() < 1.2);
@@ -180,10 +204,49 @@ fn run(robot: &str, task: &Task, seed: u64, trace: bool) -> Run {
             // and how fast it's going)
             let lp = w.pieces.last().map(|q| { let b = &w.physics.bodies[q.body]; let l = r.pose(&w.physics).inverse() * b.translation(); format!("piece ({:.2},{:.2},{:.2}) {:.1} m/s", l.x, l.y, l.z, b.linvel().length()) }).unwrap_or_default();
             println!("  t {:.2} at ({:.2},{:.2}) {} holding {:?} score {} done {} {} {}", w.time, p.x, p.z, js.join(" "), (coral, algae), w.score.blue, done, lp, held.join(" "));
-            // (TRACE=2: what each held piece touches, and how deep)
-            if std::env::var("TRACE").is_ok_and(|v| v == "2") {
-                for g in &r.gripped {
-                    for &c in w.physics.bodies[g.piece].colliders() {
+            // (TRACE=2: what each held piece touches, and how deep; TRACE=3: the scene's piece,
+            // held or not)
+            let level = std::env::var("TRACE").unwrap_or_default();
+            // (TRACE=4: the scene's CORAL against the BRANCH nearest it: where its lower end's middle
+            // is from the tip (out from the REEF, up, along the face), and how it lies)
+            if level == "4" {
+                if let Some(q) = w.pieces.last().filter(|q| q.kind == Kind::Coral) {
+                    let (axis, mid) = sim::pieces::coral_axis(&w.physics.bodies[q.body]);
+                    let axis = if axis.y < 0.0 { -axis } else { axis };
+                    let end = mid - axis * (sim::pieces::CORAL_LEN / 2.0);
+                    if let Some(br) = w.field.reefs.iter().flat_map(|(_, _, _, bs)| bs.iter()).min_by(|a, b| (a.tip - end).length().total_cmp(&(b.tip - end).length())).filter(|br| (br.tip - end).length() < 0.5) {
+                        let d = br.tip - br.base;
+                        let out = Vector::new(d.x, 0.0, d.z).normalize_or_zero();
+                        let along = Vector::new(-out.z, 0.0, out.x);
+                        let r = end - br.tip;
+                        println!("      its lower end is {:+.3} m out from L{}'s tip, {:+.3} up, {:+.3} along the face; it lies {:.0} deg from upright", r.dot(out), br.level, r.y, r.dot(along), axis.y.clamp(-1.0, 1.0).acos().to_degrees());
+                    }
+                }
+            }
+            // (TRACE=3: each piece on a cup: where its link is on the robot, where the piece is
+            // against that link, and how fast it's moving against it)
+            if level == "3" {
+                for h in &r.held {
+                    let (c, piece) = (&h.cup, &h.piece);
+                    let Some(lb) = w.physics.colliders.get(*c).and_then(|x| x.parent()) else { continue };
+                    let (cb, l, q) = (&w.physics.bodies[r.body], &w.physics.bodies[lb], &w.physics.bodies[*piece]);
+                    let on = cb.position().inverse() * l.translation();
+                    let at = l.position().inverse() * q.translation();
+                    let rel = l.rotation().inverse() * (q.linvel() - l.velocity_at_point(q.translation()));
+                    let lv = cb.rotation().inverse() * (l.linvel() - cb.velocity_at_point(l.translation()));
+                    // (an ALGAE's soft patches: what presses it, how deep and how hard)
+                    for q in w.soft.patches(*piece) {
+                        let ob = w.physics.colliders.get(q.other).and_then(|x| x.parent());
+                        let what = if ob == Some(r.body) { "chassis".to_string() } else if let Some(k) = r.links.iter().position(|l| Some(l.body) == ob) { format!("link {k}") } else if ob.is_some_and(|b| r.wheel_bodies.contains(&b)) { "a sprung roller".to_string() } else if ob.is_some_and(|b| w.physics.bodies[b].is_fixed()) { "the field".to_string() } else { "another body".to_string() };
+                        println!("      its skin on {what} (collider {}): {:.4} m in, {:.0} N", q.other.into_raw_parts().0, q.depth, q.force);
+                    }
+                    println!("      on a cup: its link at ({:.4},{:.4},{:.4}) on the robot, moving ({:.2},{:.2},{:.2}) against it; the piece at ({:.4},{:.4},{:.4}) on the link, moving ({:.2},{:.2},{:.2}) against it", on.x, on.y, on.z, lv.x, lv.y, lv.z, at.x, at.y, at.z, rel.x, rel.y, rel.z);
+                }
+            }
+            if level == "2" || level == "3" {
+                let which: Vec<_> = if level == "3" { w.pieces.last().map(|q| q.body).into_iter().collect() } else { r.gripped.iter().map(|g| g.piece).collect() };
+                for piece in which {
+                    for &c in w.physics.bodies[piece].colliders() {
                         for pair in w.physics.narrow_phase.contact_pairs_with(c) {
                             if !pair.has_any_active_contact() { continue }
                             let o = if pair.collider1 == c { pair.collider2 } else { pair.collider1 };
@@ -191,15 +254,34 @@ fn run(robot: &str, task: &Task, seed: u64, trace: bool) -> Run {
                             let what = if ob == r.body { "chassis".to_string() } else if let Some(k) = r.links.iter().position(|l| l.body == ob) { format!("link {k}") } else if r.wheel_bodies.contains(&ob) { "a sprung roller".to_string() } else if w.physics.bodies[ob].is_fixed() { "the field".to_string() } else { "another body".to_string() };
                             let depth = pair.manifolds().iter().flat_map(|m| m.points.iter().map(|q| q.dist)).fold(0.0f32, f32::min);
                             let imp: f32 = pair.manifolds().iter().flat_map(|m| m.points.iter().map(|q| q.data.impulse)).sum();
-                            println!("      touches {what} (collider {}), depth {:.4}, pressed {:.0} N", o.into_raw_parts().0, depth, imp * 120.0);
+                            // (the part: where on its body it is, and what shape)
+                            let part = w.physics.colliders.get(o).map(|x| { let t = x.position_wrt_parent().map(|q| q.translation).unwrap_or(Vector::ZERO); format!("{:?} at ({:.3},{:.3},{:.3})", x.shape().shape_type(), t.x, t.y, t.z) }).unwrap_or_default();
+                            println!("      touches {what} (collider {}: {part}), depth {:.4}, pressed {:.0} N", o.into_raw_parts().0, depth, imp * 120.0);
                         }
                     }
                 }
             }
         }
-        if since.is_some_and(|t0| w.time - t0 >= stay) { return Run { pass: true, at: since, held, note }; }
+        if since.is_some_and(|t0| w.time - t0 >= stay) {
+            if fastest > FLUNG { note += &format!("; something was flung at {fastest:.0} m/s"); }
+            return Run { pass: fastest <= FLUNG, at: since, held, note, fastest };
+        }
     }
-    Run { pass: false, at: None, held, note }
+    // (TRACE, a CORAL that wasn't scored: where it ended against the BRANCH nearest it)
+    if trace && matches!(task.judge, Judge::Coral(_)) {
+        if let Some(q) = w.pieces.last() {
+            let (axis, mid) = sim::pieces::coral_axis(&w.physics.bodies[q.body]);
+            let near = w.field.reefs.iter().flat_map(|(_, _, _, bs)| bs.iter()).min_by(|a, b| (a.tip - mid).length().total_cmp(&(b.tip - mid).length()));
+            if let Some(br) = near {
+                let d = (br.tip - br.base).normalize();
+                let r = br.tip - mid;
+                let a = r.dot(axis);
+                println!("  the CORAL ended at ({:.3},{:.3},{:.3}), lying ({:.2},{:.2},{:.2}); the nearest BRANCH is L{}'s: its tip at ({:.3},{:.3},{:.3}), pointing ({:.2},{:.2},{:.2}), is {:.3} m along the CORAL from its middle and {:.3} m off its axis", mid.x, mid.y, mid.z, axis.x, axis.y, axis.z, br.level, br.tip.x, br.tip.y, br.tip.z, d.x, d.y, d.z, a, (r - axis * a).length());
+            }
+        }
+    }
+    if fastest > FLUNG { note += &format!("; something was flung at {fastest:.0} m/s"); }
+    Run { pass: false, at: None, held, note, fastest }
 }
 
 fn main() {
@@ -250,7 +332,9 @@ fn main() {
             let mean = if times.is_empty() { None } else { Some(times.iter().sum::<f32>() / times.len() as f32) };
             let got = runs.iter().filter(|(_, r)| r.held.is_some()).count();
             let was = before.iter().find(|b| &b.0 == robot && b.1 == task.name).map(|b| format!("  (was {}/{})", b.2, b.3)).unwrap_or_default();
+            let flung = runs.iter().filter(|(_, r)| r.fastest > FLUNG).count();
             let extra = if matches!(task.judge, Judge::Coral(_) | Judge::Net | Judge::Processor) { format!("  had its piece in {got}") } else { String::new() };
+            let extra = if flung > 0 { format!("{extra}  flung {flung}") } else { extra };
             println!("  {:<20} {:>3}/{:<3} {:>7}{}{}", task.name, ok, n, mean.map(|t| format!("{t:.1} s")).unwrap_or_else(|| "-".into()), extra, was);
             if fails {
                 for (seed, r) in runs.iter().filter(|(_, r)| !r.pass) { println!("      seed {seed}: {}{}", r.note, r.held.map(|t| format!("; held its piece at {t:.1} s")).unwrap_or_default()); }
