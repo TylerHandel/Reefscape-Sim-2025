@@ -42,28 +42,28 @@
 5940	processor reef	20	20	8.37
 5940	net reef low	20	20	9.43
 5940	processor reef low	20	20	8.34
-1678	intake	20	20	2.18
-1678	intake fast	20	20	1.53
-1678	station	16	20	6.80
-1678	L1	12	20	5.35
-1678	L2	20	20	5.08
-1678	L3	20	20	4.99
-1678	L4	20	20	5.31
-1678	L1 turned	10	20	5.57
-1678	L2 turned	9	20	5.10
-1678	L3 turned	19	20	5.21
-1678	L4 turned	17	20	5.29
-1678	algae high	20	20	3.88
-1678	algae low	20	20	4.91
-1678	algae high turned	20	20	3.80
-1678	algae low turned	20	20	4.86
-1678	algae ground	18	20	3.80
-1678	net	0	20	
-1678	processor	8	20	7.79
-1678	net reef	0	20	
-1678	processor reef	0	20	
-1678	net reef low	0	20	
-1678	processor reef low	0	20	
+1678	intake	20	20	2.14
+1678	intake fast	20	20	1.51
+1678	station	20	20	5.80
+1678	L1	19	20	4.41
+1678	L2	20	20	4.26
+1678	L3	20	20	4.30
+1678	L4	20	20	3.93
+1678	L1 turned	17	20	4.32
+1678	L2 turned	20	20	4.16
+1678	L3 turned	20	20	4.29
+1678	L4 turned	20	20	4.13
+1678	algae high	20	20	3.80
+1678	algae low	20	20	4.78
+1678	algae high turned	20	20	3.71
+1678	algae low turned	20	20	4.73
+1678	algae ground	19	20	3.74
+1678	net	20	20	9.08
+1678	processor	19	20	8.08
+1678	net reef	20	20	8.96
+1678	processor reef	20	20	7.91
+1678	net reef low	20	20	10.03
+1678	processor reef low	20	20	8.20
 1690	intake	17	20	2.73
 1690	intake fast	17	20	1.92
 1690	station	12	20	8.22

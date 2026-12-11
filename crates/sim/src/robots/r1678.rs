@@ -12,7 +12,8 @@
 //!     the arm, the rest of it sticking out past the claw (as their robot's photo shows, and as their
 //!     angles and heights put it: from a handoff straight down, 60° holding it, 100.75° at L2/L3,
 //!     140° at L4, the same way round as here). How the claw grips it is a heuristic (wheels and a
-//!     sprung plate, against a stop);
+//!     sprung plate, against a stop); once a CORAL's on those wheels, what they do to it is their
+//!     hold (build()'s `holds`, robot.rs `Hold`), and an ALGAE in the mouth the same;
 //!   - their ALGAE intake at the back, out over the bumper at L1 as their code puts it.
 //!
 //! ALGAE, as their code (Superstructure, MotionPlanner, Pivot/Elevator/AlgaeDeploy/EndEffector/
@@ -43,7 +44,7 @@ use rapier3d::math::{Pose, Rotation, Vector};
 use crate::drive::DriveCfg;
 use crate::field::{reef, IN};
 use crate::pieces::{Kind, CORAL_OR};
-use crate::robot::{Brain, Build, Command, Io, Joint, JointKind, Parent, Zone};
+use crate::robot::{Brain, Build, Command, Driver, Hold, Io, Joint, JointKind, Parent, Zone};
 use crate::rollers::{MotorKind, Roller};
 
 /// the frame's half length: 26.5 in square, as their CAD's frame rails are (±0.337 m) and as their
@@ -185,6 +186,17 @@ const ALGAE_SEAT: [f32; 2] = [0.150, -0.165];
 const ALGAE_Z: f32 = 0.14;
 /// their algae beam break, across the mouth: an ALGAE's middle anywhere in it past its lips
 const BEAM_N: f32 = -0.14;
+/// an ALGAE in the mouth moves at this much of its wheels' surface speed. Driven on one side by the
+/// wheels, it would roll on a bar that gripped its other side, at half their speed; but from where
+/// their code throws it (-218 deg at 62.17 in, 34 in off the midline, -9 V: 3.8 m/s at the wheels,
+/// up at 64 degrees) it needs 3 m/s or more to come down in the NET, so their far bar must let it
+/// slide: nearly the wheels' speed. An inference from their numbers, not a measurement
+const ALGAE_GAIN: f32 = 0.9;
+/// how far out of its seat an ALGAE's middle is where it just touches both lips, 0.316 m apart (m)
+const ALGAE_REACH: f32 = 0.145;
+/// how far out of where it's held a CORAL's middle is as its inner end comes onto, or leaves, the
+/// claw's first wheel
+const CORAL_REACH: f32 = 0.14;
 /// how far off a REEF face the bumpers stand to take its ALGAE: theirs drives to 32 in + 12.5 in +
 /// 10 cm from the REEF's middle (FieldLayout, SuperstructureConstants), 6 cm into the face; here
 /// against it (its base stops the bumpers there)
@@ -203,8 +215,6 @@ pub struct Citrus { pose: Pose1678, level: u8, eject: f32, out: f32, spit: bool,
     beam: bool, dip: f32, spun: f32, lost: f32,
     /// (at the PROCESSOR: the end effector down at its score, so it backs in to the wall)
     proc_in: bool,
-    /// (reaching for a REEF ALGAE: whether it's already gone a level up or down for one it saw there)
-    switched: bool,
     /// (one just taken off the ground: the ground intake stays deployed till it's up at its hold)
     lifting: bool }
 
@@ -316,8 +326,6 @@ const Z_CLAW: usize = 4;
 /// one a level up or down would be: their code knows a face's ALGAE's level from the face; here, by
 /// seeing it)
 const Z_ALGAE: usize = 5;
-const Z_ALGAE_UP: usize = 6;
-const Z_ALGAE_DOWN: usize = 7;
 
 impl Brain for Citrus {
     fn update(&mut self, io: &mut Io) {
@@ -353,21 +361,12 @@ impl Brain for Citrus {
             if self.algae {
                 if l == 4 { self.pose = Pose1678::Net; self.ascore = 0.0; } else if l == 1 { self.pose = Pose1678::Processor; self.ascore = 0.0; }
             } else if self.coral { self.pose = Pose1678::Level(l); }
-            // (a REEF ALGAE: pressed again while it's taking one, it stays at the level it's found the
-            // face's at, as their reefIntakeAtRightLevel takes the level from the face; pressing
-            // again sent it back to the other, and on seeing the face's there, over again: the
-            // elevator up and down, the end effector out and in)
-            else if (l == 2 || l == 3) && !matches!(self.pose, Pose1678::AlgaeReef(_)) { self.pose = Pose1678::AlgaeReef(l == 3); self.switched = false; }
+            // (a REEF ALGAE: at the level the face's is at, whichever was pressed, as their
+            // reefIntakeAtRightLevel takes the level from the face)
+            else if l == 2 || l == 3 { self.pose = Pose1678::AlgaeReef(io.reef_algae_high); }
         }
-        if let Pose1678::AlgaeReef(high) = self.pose {
-            let at = io.q("stage") + io.q("carriage");
-            // (once it's there: the elevator at the level's height, the robot in at the face)
-            let there = (at - (if high { L3_ALGAE } else { L2_ALGAE }) * IN).abs() < 0.03 && io.reef_gap < ALGAE_STANDOFF + 0.04;
-            if !self.algae && !self.switched && there && !io.has(Z_ALGAE, Kind::Algae) {
-                if !high && io.has(Z_ALGAE_UP, Kind::Algae) { self.pose = Pose1678::AlgaeReef(true); self.switched = true; }
-                if high && io.has(Z_ALGAE_DOWN, Kind::Algae) { self.pose = Pose1678::AlgaeReef(false); self.switched = true; }
-            }
-        }
+        // (and the face it's nearest now, until it's in at one)
+        if matches!(self.pose, Pose1678::AlgaeReef(_)) && !self.algae && io.reef_gap > 0.5 { self.pose = Pose1678::AlgaeReef(io.reef_algae_high); }
         // (from the ground, held while asked (algaeIntakeToHold))
         if c.intake && c.algae_mode && !self.algae && !self.coral { self.pose = Pose1678::AlgaeGround; }
         if self.pose == Pose1678::AlgaeGround && !c.intake && !self.algae { self.pose = Pose1678::Stow; }
@@ -513,24 +512,7 @@ impl Brain for Citrus {
         // while it exhausts)
         if self.coral && at < 20.0 * d && !down { i = 0.0; }
         if self.exhaust > 0.0 { i = 0.0; }
-        // (every move on their MotionMagicExpo profiles (SPEEDS), but where the sim can't hold a CORAL
-        // through them: a sim compensation, not their code. Carrying one, the pivot and elevator keep
-        // within what they moved it at before: the pivot 2.7 rad/s and 5.4 rad/s/s low down, where
-        // it's swung up out of the tray, 4 rad/s and 12 rad/s/s above; the elevator lifting it out of
-        // the tray 1.6 m/s and 11 m/s/s. The claw here (a heuristic: wheels and a sprung plate
-        // against a stop) holds a CORAL by its inner end, and their pivot's 12.6 rad/s whips it out:
-        // at the full profile none of 24 was scored)
-        for (k, name) in ["stage", "carriage", "pivot"].into_iter().enumerate() {
-            let (rv, ra) = SPEEDS[k];
-            let (cv, ca) = match (self.coral, name) {
-                (true, "pivot") if at < 30.0 * d => (2.7, 5.4),
-                (true, "pivot") => (4.05, 12.15),
-                (true, _) if at < 30.0 * d => (0.8, 5.5),
-                _ => (rv, ra),
-            };
-            let j = io.joint(name);
-            (j.vmax, j.amax) = (rv.min(cv), ra.min(ca));
-        }
+        // (every move on their MotionMagicExpo profiles: SPEEDS, as build() gives the joints)
         io.go("intake", i);
         io.go("stage", h / 2.0);
         io.go("carriage", h / 2.0);
@@ -880,12 +862,8 @@ pub fn build() -> Build {
         Zone { on: Parent::Chassis, center: Vector::new(-0.04, TRAY + 0.08, 0.0), half: Vector::new(0.16, 0.09, 0.12), ends: true },
         // (any of one still in the claw: its middle or an end)
         Zone { on: Parent::Link(3), center: Vector::new(HELD[0], HELD[1] - 0.15 + CLAW / 2.0, 0.0), half: Vector::new(0.05, CLAW / 2.0, 0.05), ends: true },
-        // (an ALGAE in its seat; and a level up or down, at the REEF)
+        // (an ALGAE in its seat)
         Zone { on: Parent::Link(3), center: claw(ALGAE_SEAT[0], BEAM_N, ALGAE_Z), half: Vector::new(0.15, 0.1, 0.12), ends: false },
-        // (a level up or down: along the claw (up and down, at the REEF), out of its mouth where a REEF
-        // ALGAE is, wherever across it)
-        Zone { on: Parent::Link(3), center: claw(ALGAE_SEAT[0] - 0.40, -0.38, ALGAE_Z), half: Vector::new(0.25, 0.25, 0.3), ends: false },
-        Zone { on: Parent::Link(3), center: claw(ALGAE_SEAT[0] + 0.40, -0.38, ALGAE_Z), half: Vector::new(0.25, 0.25, 0.3), ends: false },
     ];
     Build {
         team: "1678",
@@ -902,7 +880,23 @@ pub fn build() -> Build {
         joints,
         parts,
         zones,
-        holds: Vec::new(),
-        brain: Box::new(Citrus { pose: Pose1678::Stow, level: 4, eject: 0.0, out: 0.0, spit: false, exhaust: 0.0, coral: false, indexed: false, deb: [0.0; 2], jam: 0.0, clear: 0.0, l1: -1.0, algae: false, adeb: 0.0, since: 0.0, ascore: 0.0, beam: false, dip: 0.0, spun: 0.0, lost: 0.0, proc_in: false, switched: false, lifting: false }),
+        holds: vec![
+            // (a CORAL in the claw: its flex wheels have its inner end against the plate, from where
+            // that end comes onto the first of them (its middle CORAL_REACH out past where it's
+            // held) in to the stop, and roll it out of the mouth the same way)
+            Hold { touch: vec![vec!["ee"]], stop: Some(0.0), ..Hold::coral(Parent::Link(3), Vector::new(HELD[0], HELD[1], 0.0), Vector::Y,
+                vec![Driver::new("ee", 1.0, -0.03, CORAL_REACH)]) },
+            // (an ALGAE in the mouth: the wheels on their shaft roll it in between themselves and the
+            // far bar, at nearly their surface's speed (ALGAE_GAIN), to its seat against the end
+            // effector's body, where they stall on it (their velocity dip: the motor at its 80 A is
+            // 186 N at the wheels, less than they grip a ball squeezed between the lips with); and
+            // roll it back out until it's off them, its middle past where it just touches both lips)
+            {
+                let out = claw(0.0, -1.0, 0.0);
+                Hold { touch: vec![vec!["ee_algae"]], gain: ALGAE_GAIN, grip: 400.0, accept: [0.10, 0.0], ..Hold::algae(Parent::Link(3), claw(ALGAE_SEAT[0], ALGAE_SEAT[1], ALGAE_Z), out,
+                    vec![Driver::new("ee_algae", -1.0, -0.05, ALGAE_REACH)]) }
+            },
+        ],
+        brain: Box::new(Citrus { pose: Pose1678::Stow, level: 4, eject: 0.0, out: 0.0, spit: false, exhaust: 0.0, coral: false, indexed: false, deb: [0.0; 2], jam: 0.0, clear: 0.0, l1: -1.0, algae: false, adeb: 0.0, since: 0.0, ascore: 0.0, beam: false, dip: 0.0, spun: 0.0, lost: 0.0, proc_in: false, lifting: false }),
     }
 }

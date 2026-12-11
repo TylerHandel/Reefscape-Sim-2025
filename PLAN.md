@@ -34,12 +34,14 @@ simulated. Videos weren't watched; where a fact comes from a forum post it says 
 **Step 1, the test run: done** (10 December). `cargo run --release -p sim --example bench`; the
 README says how to use it. `crates/sim/bench/baseline.tsv` is the last saved table.
 
-**Step 2, grips: 2910 and 5940 done** (11 December). 1678 and 1690 are next.
+**Step 2, grips: 2910, 5940 and 1678 done** (11 December). 1690, which holds by suction, is as
+it was (374 of 400).
 
 | the 20 tasks measured before | before | after |
 | --- | --- | --- |
 | 2910 | 257 of 400 (64%) | 400 of 400 |
 | 5940 | 333 of 400 (83%) | 385 of 400 (96%) |
+| 1678 | 249 of 400 (62%) | 394 of 400 (98%) |
 
 | 2910, of 20 | before | after |
 | --- | --- | --- |
@@ -61,6 +63,16 @@ Over 60 starts a task, most of them not the ones it was worked on with, 2910 pas
 | CORAL off the carpet, driven at gently | 17 | 17 |
 | CORAL from the station | 15 | 16 |
 
+| 1678, of 20 | before | after |
+| --- | --- | --- |
+| ALGAE into the NET (off the carpet, off the REEF high, low) | 0 / 0 / 0 | 20 / 20 / 20 |
+| REEF ALGAE into the PROCESSOR (high, low) | 0 / 0 | 20 / 20 |
+| ALGAE off the carpet into the PROCESSOR | 8 | 19 |
+| L1, and turned round | 12 / 10 | 19 / 17 |
+| L2 turned round | 9 | 20 |
+| CORAL from the station | 16 | 20 |
+| L4, taking the CORAL to scoring it | 5.3 s | 3.9 s |
+
 What was built, where it differs from section 2:
 
 - **The grip is one push each step, not an engine joint.** A joint from a piece to a moving
@@ -71,10 +83,15 @@ What was built, where it differs from section 2:
   sideways past their squeeze.
 - **A held ball springs back out of the rollers** that squeeze it. That, with the motor now turning
   against the ball's real mass, gives 2910's NET throw 3.5 m/s where contact gave 3.6.
-- **Both robots' arms move at their real speeds with a piece.** The carry caps are gone.
+- **All three robots' arms move at their real speeds with a piece.** The carry caps are gone.
+- **1678's NET was failing because its code gave the ball up for lost.** Held by contact alone it
+  sat a little out of its seat, out of the beam break's sight, and after half a second the code
+  stowed the arm with the ball still in it. Held at its seat, it's seen. Its throw then needs the
+  ball to leave at nearly its wheels' speed to reach the NET from where their code shoots, which
+  says their far bar lets the ball slide: an inference from their numbers.
 - **2910's L4 over the front and REEF ALGAE over the back are on**, at their code's poses.
 - **The level of a face's ALGAE comes from the face**, as the teams' code takes it from the tag or
-  the face's angle. Before, both robots guessed it from what their sensing zones swept past;
+  the face's angle. Before, all three guessed it from what their sensing zones swept past;
   2910 went to the wrong level every time for a low one.
 - **2910's pickup is part of its grip.** Its top wheels have a CORAL anywhere under them across the
   mouth, from where its end comes under them, and one lying across the mouth is turned end first
